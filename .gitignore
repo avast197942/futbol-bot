@@ -1,0 +1,21 @@
+# Gizli bilgiler ve ortam
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Çalışma verisi, önbellek, günlükler
+state/
+logs/
+rapor/
+cache/
+*.log
+*.bak
+*.bak-*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.DS_Store

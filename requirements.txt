@@ -1,0 +1,3 @@
+# Çekirdek kod Python 3.11+ standart kütüphanesini kullanır.
+# Windows saat dilimi için:
+tzdata>=2024.1

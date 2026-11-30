@@ -1,0 +1,75 @@
+# Futbol İY Analisti
+
+PC'de çalışan, kural bazlı futbol analiz botu. İlk yarı (İY) 0,5 üst, karşılıklı gol (KG), maç sonu (MS) sonucu, MS gol çizgileri ve korner beklentisi üretir. Rakamlar kodla hesaplanır; isteğe bağlı ücretsiz modeller yalnızca kısa Türkçe yorum yazar.
+
+> **Bahis veya yatırım tavsiyesi değildir.** Bu bir istatistik çalışmasıdır; kesinlik veya garanti içermez. Üretilen olasılıklar, öneriler ve seviyeler tahmindir. Kullanımdan doğan sorumluluk kullanıcıya aittir.
+
+## Ne yapar
+
+- Hafta sonu (Cuma–Pazar, TSİ) ve günlük maç listeleri
+- UEFA Şampiyonlar Ligi için maç olan günlerde ayrı rapor
+- Tahminlerin gerçek skorlarla tuttu/tutmadı kontrolü
+- Telegram kanalına rapor (jeton ve sohbet kimliği ortam değişkeninden okunur)
+- Ekran görüntüsü / maç sorusu (Telegram dinleyici + SS işçi süreci)
+- Canlı maç taraması
+- İsteğe bağlı Open WebUI aracı
+
+Lig kapsamı için `KAPSAM.md` dosyasına bakın.
+
+## Kurulum
+
+Python 3.11+ önerilir. Windows'ta `uv` kullanılır.
+
+1. Bu depoyu bir klasöre kopyalayın (örnek: `%USERPROFILE%\kaya\futbol`).
+2. Ortam değişkenlerini tanımlayın (değerleri sohbete veya depoya yazmayın):
+
+```text
+FUTBOL_TELEGRAM_BOT_TOKEN
+FUTBOL_TELEGRAM_CHAT_ID
+```
+
+Örnek: `.env.example` dosyasını `.env` olarak kopyalayın, doldurun, sonra:
+
+```bash
+set -a; source .env; set +a
+```
+
+Windows'ta `setx` ile kullanıcı ortamına yazabilirsiniz. Bu değişkenler yoksa rapor dosyaya yazılır, Telegram'a gönderilmez.
+
+3. Görevleri kurmak için: `install_futbol.cmd`  
+   Telegram'sız: `install_futbol.cmd notelegram`  
+   Kaldırma: `install_futbol.cmd remove`
+
+Elle çalıştırma: `futbol_run.cmd rapor`, `ucl`, `gunluk10`, `sonuc`, `ornek`, `kapsam`, `derin`. Göndermeden görmek için `--dry-run` veya `--no-telegram` ekleyin.
+
+Saatlerin doğru olması için PC saat dilimi Türkiye saati (TSİ, Europe/Istanbul) olmalıdır.
+
+## Ana dosyalar
+
+| Dosya | Görev |
+|-------|--------|
+| `futbol_run.py` | Rapor üretimi ve zamanlanmış görevler |
+| `futbol_lib.py` | Ortak istatistik kütüphanesi |
+| `futbol_sonuc.py` | Tuttu/tutmadı kontrolü |
+| `futbol_kadro.py` | Kadro / sakatlık (FotMob) |
+| `futbol_kal.py` | Kalibrasyon ve güven etiketi |
+| `futbol_korner.py` | İY ve MS korner beklentisi (KA-21) |
+| `futbol_canli.py` | Canlı tarama |
+| `futbol_tgbot.py` | Telegram dinleyicisi |
+| `futbol_ss.py` | Ekran görüntüsü / maç sorusu işçisi |
+| `futbol_araci.py` | Open WebUI aracı |
+| `free_llm.py` | İsteğe bağlı ücretsiz model yorumu |
+
+Gizli bilgiler yalnızca ortam değişkenlerinde durur. `.env`, `state/`, `logs/`, `rapor/` ve `cache/` depoya eklenmez.
+
+## Test
+
+```bash
+python3 tests/test_ss_bot.py
+```
+
+Ağ çağrısı yapmaz ve Telegram'a göndermez.
+
+## Uyarı
+
+Kaynak siteler (Maçkolik, FotMob, football-data, ESPN, iddaa ve diğerleri) değişebilir veya erişilemez olabilir. Veri alınamazsa uydurulmaz; "veri yok" yazılır. Bu yazılım resmi bir bahis veya yayın aracı değildir.
