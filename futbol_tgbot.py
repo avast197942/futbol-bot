@@ -566,9 +566,18 @@ class Bot:
         if not kanal_mi:
             self.api("sendChatAction", chat_id=chat, action="typing")
         metin_k = re.sub(r"^/\w+(@\w+)?", "", re.sub(r"@\w+bot\b", "", metin, flags=re.I)).strip()
+        mg = msg.get("media_group_id")          # SS-05.12: albüm (toplu fotoğraf) -> başlık tüm fotoğraflara uygulanır
+        if mg:
+            gn = self.__dict__.setdefault("grup_not", {})
+            if metin_k:
+                gn[(chat, mg)] = metin_k
+            elif foto:
+                metin_k = gn.get((chat, mg), "")
+            while len(gn) > 100:
+                gn.pop(next(iter(gn)))
         if SS_AKTIF and (foto or kmd == "karne" or metin_k):
             is_ = {"tur": "foto", "file_id": foto, "notu": metin_k} if foto else ({"tur": "karne"} if kmd == "karne" else {"tur": "metin", "metin": metin_k})
-            is_.update(ts=time.time(), chat=chat, mid=mid, user=uid, kanal=kanal_mi)
+            is_.update(ts=time.time(), chat=chat, mid=mid, user=uid, kanal=kanal_mi, grup=mg)
             if self.dry:
                 print("----- DRY-RUN SS KUYRUĞU -----\n" + json.dumps(is_, ensure_ascii=False) + "\n-----", flush=True); return
             ss_kuyruga(is_)
