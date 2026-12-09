@@ -478,7 +478,7 @@ def tg_gonder(metin, dry):
     tok = os.environ.get("FUTBOL_TELEGRAM_BOT_TOKEN", "").strip()
     if not tok or not chat:
         log("FUTBOL_TELEGRAM_BOT_TOKEN veya FUTBOL_TELEGRAM_CHAT_ID yok; gönderilmedi"); return False
-    body = urllib.parse.urlencode({"chat_id": chat, "text": metin[:4000], "disable_web_page_preview": "true"}).encode()
+    body = urllib.parse.urlencode(H.ekle_konu({"chat_id": chat, "text": metin[:4000], "disable_web_page_preview": "true"}, "CANLI", chat)).encode()
     for deneme in range(3):
         try:
             r = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=body), timeout=30).read().decode())

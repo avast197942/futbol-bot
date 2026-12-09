@@ -527,6 +527,14 @@ class Bot:
         ch = (mcm or upd.get("message") or upd.get("channel_post") or {}).get("chat") or {}
         if not ch or ch.get("type") == "private":
             return
+        H.gorulen(ch, log=log)
+        mg = upd.get("message") or {}
+        if mg.get("migrate_to_chat_id"):                    # grup süpergruba (Konular açılınca) dönüştü: yeni kimlik gelecek
+            return
+        if H.forum_aday(ch):                                # tek forum grubu akışı
+            if not (mcm and (mcm.get("new_chat_member") or {}).get("status") != "administrator") and not self.dry:
+                H.forum_kur(self.tok, ch["id"], log=log)
+            return
         ad = H.kayit(ch)
         if not ad:
             return
@@ -553,6 +561,10 @@ class Bot:
             d = kaynak.get("document")
             if d and str(d.get("mime_type", "")).startswith("image/"):
                 foto = d["file_id"]; break
+        fk = H.forum()
+        if fk and str(chat) == str(fk["chat"]) and not kanal_mi:     # forum grubu: yalnız "Üye SS ve Sohbet" konusunda cevap ver
+            if msg.get("message_thread_id") != fk["konu"].get("UYE"):
+                return
         uye = str(chat) == str(H.chat("UYE")) and H.ayarli_mi("UYE")     # "Üye SS ve Canlı Maç" grubu: herkes yazar/SS gönderir, bot orada cevaplar
         if uye and not kanal_mi:
             if ch.get("type") not in ("group", "supergroup"):
@@ -656,7 +668,7 @@ def main(argv):
     st = F.jload(STATE, {}) or {}
     offset = st.get("offset")
     hata = 0
-    son_temiz = 0
+    son_temiz = 0; son_aday = 0
     while True:
         if time.time() - son_temiz > 3600:        # saatte bir: 47 saati dolan kanal mesajlarını sil (üye grubu ve sabit uyarı hariç)
             son_temiz = time.time()
@@ -664,6 +676,14 @@ def main(argv):
                 H.temizle(b.tok, log=log)
             except Exception as e:
                 log("temizlik hatası " + type(e).__name__)
+        if time.time() - son_aday > 60:            # Konular/yetki sonradan açılırsa forum kurulumunu yeniden dene
+            son_aday = time.time()
+            try:
+                ad_ = (H._yukle() or {}).get("aday")
+                if ad_ and not b.dry:
+                    H.forum_kur(b.tok, ad_, log=log)
+            except Exception as e:
+                log("forum hatası " + type(e).__name__)
         body = {"timeout": 50, "allowed_updates": json.dumps(["message", "channel_post", "my_chat_member"])}
         if offset:
             body["offset"] = offset

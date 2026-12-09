@@ -78,3 +78,6 @@ Kaynak siteler (Maçkolik, FotMob, football-data, ESPN, iddaa ve diğerleri) de�
 - `futbol_hedef.py`: dört hedef (CANLI, GUNLUK, SS kanalları; UYE grubu). Kimlik `FUTBOL_CHAT_<AD>` ortam değişkeninden ya da bot sohbete yönetici eklenince başlığa göre `state/chat_haritasi.json`'dan gelir; yoksa eski `FUTBOL_TELEGRAM_CHAT_ID`.
 - Bot yönetici olunca açıklamaya yasal uyarı yazılır ve uyarı mesajı en üste sabitlenir.
 - Üç kanala giden her mesaj `state/kanal_mesajlari.jsonl`'a yazılır; dinleyici saatte bir 47 saati dolanları siler (Telegram 48 saatten eskiyi silemez). Sabit uyarı ve üye grubu silinmez.
+
+### Tek forum grubu (konular)
+Adında "futbol" geçen bir grup/süpergrup, Konular açık ve bot yönetici (konu yönetme, sabitleme, bilgi, silme yetkileriyle) olunca bot kendiliğinden dört konu açar: 🔴 Canlı Maçlar, 📅 Günlük Maçlar, 📸 SS Alınacak Maçlar (bu üçü yalnız yöneticiye açık) ve 💬 Üye SS ve Sohbet (açık). Açıklamaya, her konuya ve gruba yasal uyarı yazılıp sabitlenir. Kimlikler `state/chat_haritasi.json` içindedir. Eksik koşul `forum_durum` alanına yazılır. Canlı, günlük ve SS listesi mesajları ilgili konuya gider; üye SS cevapları yalnızca son konuda verilir. 47 saatlik temizlik ilk üç konudaki bot mesajlarına uygulanır.

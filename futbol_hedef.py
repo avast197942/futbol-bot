@@ -60,14 +60,40 @@ def _kaydet(d):
     os.replace(tmp, MAP)
 
 
+def forum():
+    """Tek forum grubu kuruluysa {"chat": id, "konu": {"CANLI": tid, ...}}, yoksa {}."""
+    f = _yukle().get("forum") or {}
+    return f if f.get("chat") and f.get("konu") else {}
+
+
+def konu(ad, chat_id=None):
+    """Hedefin forum konu kimliği (yalnızca sohbet forum grubuysa; kanal/eski hedefte None)."""
+    f = forum()
+    if not f or ad not in f["konu"]:
+        return None
+    if chat_id is not None and str(chat_id) != str(f["chat"]):
+        return None
+    return f["konu"][ad]
+
+
 def ayarli_mi(ad):
-    """Bu hedef için özel bir sohbet tanımlı mı (geri dönüş hariç)?"""
-    return bool(_env("FUTBOL_CHAT_" + ad) or (_yukle().get("hedef") or {}).get(ad))
+    """Bu hedef için özel bir sohbet/konu tanımlı mı (eski kanal geri dönüşü hariç)?"""
+    return bool(_env("FUTBOL_CHAT_" + ad) or (_yukle().get("hedef") or {}).get(ad) or konu(ad))
 
 
 def chat(ad):
-    """Hedef sohbet kimliği (str). Özel hedef yoksa eski FUTBOL_TELEGRAM_CHAT_ID."""
-    return _env("FUTBOL_CHAT_" + ad) or str((_yukle().get("hedef") or {}).get(ad) or "") or _env("FUTBOL_TELEGRAM_CHAT_ID")
+    """Hedef sohbet kimliği (str): ortam değişkeni -> kanal haritası -> forum grubu -> eski FUTBOL_TELEGRAM_CHAT_ID."""
+    f = forum()
+    return (_env("FUTBOL_CHAT_" + ad) or str((_yukle().get("hedef") or {}).get(ad) or "")
+            or (str(f["chat"]) if f and ad in f["konu"] else "") or _env("FUTBOL_TELEGRAM_CHAT_ID"))
+
+
+def ekle_konu(govde, ad, chat_id):
+    """sendMessage gövdesine (dict) forum konusunu ekler (hedef forum grubundaysa)."""
+    t = konu(ad, chat_id)
+    if t:
+        govde["message_thread_id"] = t
+    return govde
 
 
 def grup_mu(ad):
@@ -89,6 +115,8 @@ def kayit(chat_obj):
     ad = ad_bul(chat_obj.get("title"))
     if not ad:
         return None
+    if chat_obj.get("type") != "channel" and _norm(chat_obj.get("title")) != _norm(BASLIK["UYE"]):
+        return None            # kanal dışındaki gruplar forum akışıyla (forum_kur) işlenir
     d = _yukle(); h = d.setdefault("hedef", {})
     if str(h.get(ad)) != str(chat_obj["id"]):
         h[ad] = chat_obj["id"]; _kaydet(d)
@@ -164,6 +192,7 @@ def temizle(tok, log=print):
         return 0
     d = _yukle()
     korunan = {(str(c), (v or {}).get("mid")) for c, v in (d.get("uyari") or {}).items()}
+    korunan |= {(str((d.get("forum") or {}).get("chat")), v) for v in (d.get("forum_sabit") or {}).values()}
     izinli = {str(chat(a)) for a in KANALLAR if ayarli_mi(a)}
     simdi = time.time(); kalan = []; silinen = 0
     for s in satirlar:
@@ -190,3 +219,100 @@ def temizle(tok, log=print):
     if silinen:
         log(f"temizlik: {silinen} eski kanal mesajı silindi")
     return silinen
+
+
+# ------------------------------------------------------------------ tek forum grubu (forex botundaki gibi: konular)
+KONULAR = [("CANLI", "🔴 Canlı Maçlar", True), ("GUNLUK", "📅 Günlük Maçlar", True),
+           ("SS", "📸 SS Alınacak Maçlar", True), ("UYE", "💬 Üye SS ve Sohbet", False)]   # (ad, konu adı, yalnız yöneticiye açık)
+
+
+def gorulen(chat_obj, log=print):
+    """Bota ulaşan her kanal/grup bilgisini (id, başlık, tür) bir kez kaydeder; teşhis içindir."""
+    if not chat_obj or chat_obj.get("type") == "private":
+        return
+    d = _yukle(); g = d.setdefault("gorulen", {})
+    k = str(chat_obj["id"])
+    if k not in g:
+        g[k] = {"baslik": chat_obj.get("title"), "tur": chat_obj.get("type"), "forum": chat_obj.get("is_forum")}
+        _kaydet(d)
+        log(f"yeni sohbet görüldü: {chat_obj.get('type')} '{chat_obj.get('title')}' ({chat_obj['id']}) forum={chat_obj.get('is_forum')}")
+
+
+def forum_aday(chat_obj):
+    """Adı 'futbol' içeren grup/süpergrup forum adayıdır; kaydeder. Döndürür: aday kimliği ya da None."""
+    if chat_obj.get("type") not in ("group", "supergroup"):
+        return None
+    if "futbol" not in _norm(chat_obj.get("title")) or _norm(chat_obj.get("title")) == _norm(BASLIK["UYE"]):
+        return None
+    d = _yukle()
+    if (d.get("forum") or {}).get("chat") == chat_obj["id"] and forum():
+        return None
+    if d.get("aday") != chat_obj["id"]:
+        d["aday"] = chat_obj["id"]; _kaydet(d)
+    return chat_obj["id"]
+
+
+def forum_kur(tok, chat_id, log=print):
+    """Grup hazırsa: açıklamaya yasal uyarı, 4 konu (ilk üçü yalnız yöneticiye açık), her konuda ve grupta sabit uyarı. Kısmi ilerleme kaydedilir.
+    Eksik koşul varsa neyin eksik olduğunu state'e ('forum_durum') ve loga yazar; hiçbir şey değiştirmez. Döndürür: kuruldu mu."""
+    d = _yukle()
+    if forum() and str(forum()["chat"]) == str(chat_id) and all(a in forum()["konu"] and (d.get("forum_sabit") or {}).get(a) for a, _n, _k in KONULAR):
+        return True
+
+    def eksik(m):
+        d2 = _yukle()
+        if d2.get("forum_durum") != m:             # aynı sebebi her denemede tekrar yazma
+            d2["forum_durum"] = m; _kaydet(d2); log("forum kurulamadı: " + m)
+        return False
+
+    c = _api(tok, "getChat", chat_id=chat_id)
+    if not c.get("ok"):
+        return eksik(f"getChat hatası {c.get('error_code')} {str(c.get('description'))[:60]}")
+    c = c["result"]
+    if c.get("type") != "supergroup" or not c.get("is_forum"):
+        return eksik("grupta 'Konular' (forum) kapalı; Grup ayarları > Konular açılmalı")
+    me = _api(tok, "getMe")["result"]["id"]
+    m = _api(tok, "getChatMember", chat_id=chat_id, user_id=me)
+    m = m.get("result") or {}
+    if m.get("status") != "administrator":
+        return eksik("bot yönetici değil")
+    yok = [x for x in ("can_manage_topics", "can_pin_messages", "can_change_info", "can_delete_messages") if not m.get(x)]
+    if yok:
+        return eksik("bot yöneticisinde eksik yetki: " + ", ".join(yok))
+    d = _yukle(); f = d.setdefault("forum", {"chat": chat_id, "konu": {}})
+    if f.get("chat") != chat_id:
+        f.clear(); f.update({"chat": chat_id, "konu": {}}); d["forum_sabit"] = {}
+    sb = d.setdefault("forum_sabit", {})
+    metin = uyari_metni(True)
+    r = _api(tok, "setChatDescription", chat_id=chat_id, description=metin)
+    if not r.get("ok") and "not modified" not in str(r.get("description", "")).lower():
+        log(f"grup açıklaması yazılamadı: {r.get('error_code')} {str(r.get('description'))[:60]}")
+    for ad, konu_adi, kapali in KONULAR:
+        if ad not in f["konu"]:
+            r = _api(tok, "createForumTopic", chat_id=chat_id, name=konu_adi)
+            if not r.get("ok"):
+                _kaydet(d); return eksik(f"konu açılamadı ({konu_adi}): {r.get('error_code')} {str(r.get('description'))[:60]}")
+            f["konu"][ad] = r["result"]["message_thread_id"]; _kaydet(d)
+        if not sb.get(ad):
+            r = _api(tok, "sendMessage", chat_id=chat_id, message_thread_id=f["konu"][ad], text=metin, disable_notification="true")
+            if r.get("ok"):
+                p = _api(tok, "pinChatMessage", chat_id=chat_id, message_id=r["result"]["message_id"], disable_notification="true")
+                if p.get("ok"):
+                    sb[ad] = r["result"]["message_id"]
+                    if kapali:
+                        _api(tok, "closeForumTopic", chat_id=chat_id, message_thread_id=f["konu"][ad])   # yalnız yöneticiler (bot dahil) yazar
+                else:
+                    log(f"konuda sabitlenemedi ({ad}): {p.get('error_code')} {str(p.get('description'))[:60]}")
+            else:
+                log(f"konuya uyarı gönderilemedi ({ad}): {r.get('error_code')} {str(r.get('description'))[:60]}")
+            _kaydet(d)
+    if not sb.get("GRUP"):
+        r = _api(tok, "sendMessage", chat_id=chat_id, text=metin, disable_notification="true")
+        if r.get("ok") and _api(tok, "pinChatMessage", chat_id=chat_id, message_id=r["result"]["message_id"], disable_notification="true").get("ok"):
+            sb["GRUP"] = r["result"]["message_id"]
+        _kaydet(d)
+    d = _yukle(); d.pop("forum_durum", None); d.pop("aday", None); _kaydet(d)
+    ok = all(sb.get(a) for a, _n, _k in KONULAR)
+    if ok:
+        log(f"forum hazır: sohbet {chat_id}; konular " + ", ".join(f"{a}={t}" for a, t in f["konu"].items()))
+    return ok

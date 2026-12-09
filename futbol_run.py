@@ -364,7 +364,7 @@ def tg_send(parts, dry, hedef="GUNLUK"):
         return False
     ok = True
     for i, m in enumerate(msgs, 1):
-        body = urllib.parse.urlencode({"chat_id": chat, "text": m, "disable_web_page_preview": "true"}).encode()
+        body = urllib.parse.urlencode(H.ekle_konu({"chat_id": chat, "text": m, "disable_web_page_preview": "true"}, hedef, chat)).encode()
         sent = False
         for deneme in range(3):
             try:
