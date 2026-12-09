@@ -73,3 +73,8 @@ Ağ çağrısı yapmaz ve Telegram'a göndermez.
 ## Uyarı
 
 Kaynak siteler (Maçkolik, FotMob, football-data, ESPN, iddaa ve diğerleri) değişebilir veya erişilemez olabilir. Veri alınamazsa uydurulmaz; "veri yok" yazılır. Bu yazılım resmi bir bahis veya yayın aracı değildir.
+
+## Telegram hedefleri ve otomatik temizlik
+- `futbol_hedef.py`: dört hedef (CANLI, GUNLUK, SS kanalları; UYE grubu). Kimlik `FUTBOL_CHAT_<AD>` ortam değişkeninden ya da bot sohbete yönetici eklenince başlığa göre `state/chat_haritasi.json`'dan gelir; yoksa eski `FUTBOL_TELEGRAM_CHAT_ID`.
+- Bot yönetici olunca açıklamaya yasal uyarı yazılır ve uyarı mesajı en üste sabitlenir.
+- Üç kanala giden her mesaj `state/kanal_mesajlari.jsonl`'a yazılır; dinleyici saatte bir 47 saati dolanları siler (Telegram 48 saatten eskiyi silemez). Sabit uyarı ve üye grubu silinmez.

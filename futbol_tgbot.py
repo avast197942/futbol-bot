@@ -17,6 +17,7 @@ import base64, json, math, os, re, socket, sys, time, urllib.error, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import futbol_canli as C          # env_yukle() burada çalışır
+import futbol_hedef as H          # hedef sohbetler (CANLI/GUNLUK/SS kanalları, UYE grubu)
 F = C.F
 
 LOGN = "futbol_tgbot"
@@ -519,6 +520,21 @@ class Bot:
             self.yetkili = (time.time(), ids)
         return ids
 
+    def hedef_ogren(self, upd):
+        """Bot bir hedef sohbete eklenince/yönetici yapılınca ya da oradan mesaj gelince: kimliği başlığa göre kaydeder,
+        yönetici yetkisi varsa açıklamaya yasal uyarıyı yazar ve en üste sabitler (bir kez)."""
+        mcm = upd.get("my_chat_member")
+        ch = (mcm or upd.get("message") or upd.get("channel_post") or {}).get("chat") or {}
+        if not ch or ch.get("type") == "private":
+            return
+        ad = H.kayit(ch)
+        if not ad:
+            return
+        if mcm and (mcm.get("new_chat_member") or {}).get("status") != "administrator":
+            return
+        if not self.dry and H.uyari_kur(self.tok, ad, ch["id"], log=log):
+            log(f"hedef hazır: {ad} (sohbet {ch['id']}); yasal uyarı sabit")
+
     def isle(self, upd):
         kanal_mi = "channel_post" in upd
         msg = upd.get("channel_post") or upd.get("message")
@@ -537,7 +553,13 @@ class Bot:
             d = kaynak.get("document")
             if d and str(d.get("mime_type", "")).startswith("image/"):
                 foto = d["file_id"]; break
-        if kanal_mi:
+        uye = str(chat) == str(H.chat("UYE")) and H.ayarli_mi("UYE")     # "Üye SS ve Canlı Maç" grubu: herkes yazar/SS gönderir, bot orada cevaplar
+        if uye and not kanal_mi:
+            if ch.get("type") not in ("group", "supergroup"):
+                return
+            if not foto and not (kmd in ("soru", "analiz", "yardim", "start", "karne") or "?" in metin or (len(metin) <= 200 and soru_tipi(metin))):
+                return
+        elif kanal_mi:
             if chat != KANAL:
                 return
             if not foto and not (kmd in ("soru", "analiz", "yardim", "start", "karne") or "?" in metin or (len(metin) <= 200 and soru_tipi(metin))):
@@ -634,8 +656,15 @@ def main(argv):
     st = F.jload(STATE, {}) or {}
     offset = st.get("offset")
     hata = 0
+    son_temiz = 0
     while True:
-        body = {"timeout": 50, "allowed_updates": json.dumps(["message", "channel_post"])}
+        if time.time() - son_temiz > 3600:        # saatte bir: 47 saati dolan kanal mesajlarını sil (üye grubu ve sabit uyarı hariç)
+            son_temiz = time.time()
+            try:
+                H.temizle(b.tok, log=log)
+            except Exception as e:
+                log("temizlik hatası " + type(e).__name__)
+        body = {"timeout": 50, "allowed_updates": json.dumps(["message", "channel_post", "my_chat_member"])}
         if offset:
             body["offset"] = offset
         try:
@@ -652,6 +681,10 @@ def main(argv):
         hata = 0
         for u in r.get("result", []):
             offset = u["update_id"] + 1
+            try:
+                b.hedef_ogren(u)
+            except Exception as e:
+                log("hedef hatası " + type(e).__name__ + " " + F.redact(str(e))[:120])
             m = u.get("message") or u.get("channel_post") or {}
             if time.time() - m.get("date", 0) > 1200:      # kapalıyken gelen eski mesajlara cevap verme
                 continue

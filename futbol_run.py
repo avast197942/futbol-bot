@@ -344,9 +344,11 @@ def tg_parcala(text, limit=TG_LIMIT):
     return out
 
 
-def tg_send(parts, dry):
-    """parts: mesaj metinleri listesi (her biri ayrıca <4000 karaktere bölünür). dry=True ise yalnızca ekrana yazar."""
-    chat = os.environ.get("FUTBOL_TELEGRAM_CHAT_ID", "").strip() or TG_CHAT_DEFAULT
+def tg_send(parts, dry, hedef="GUNLUK"):
+    """parts: mesaj metinleri listesi (her biri ayrıca <4000 karaktere bölünür). dry=True ise yalnızca ekrana yazar.
+    hedef: futbol_hedef adı (varsayılan GUNLUK = Günlük Belirlenen Maçlar; SS = SS Alınacak Maçlar)."""
+    import futbol_hedef as H
+    chat = H.chat(hedef) or TG_CHAT_DEFAULT
     msgs = []
     for p in parts:
         msgs += tg_parcala(p)
@@ -368,6 +370,8 @@ def tg_send(parts, dry):
             try:
                 r = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=body), timeout=30).read().decode())
                 sent = bool(r.get("ok"))
+                if sent:
+                    H.mesaj_kaydet(hedef, chat, r["result"].get("message_id"))
                 break
             except urllib.error.HTTPError as e:
                 try:
@@ -944,6 +948,15 @@ def cmd_gunluk10():
     if dry or not off:
         sent = tg_send(parts, dry=dry)
         if sent and not dry:
+            try:    # SS Alınacak Maçlar kanalı: bugünkü seçimden ekran görüntüsü alınacak maçların kısa listesi (yalnızca kanal tanımlıysa)
+                import futbol_hedef as H
+                if H.ayarli_mi("SS"):
+                    ssl = [f"📸 SS alınacak maçlar — {gun_etiket(iso)}", "Canlıya girince ekran görüntüsü alınacak maçlar:"]
+                    ssl += [f"{i}) {r['saat']} {mac_adi(r)} ({F.REGK[r['lig']]['ad']})" for i, (r, _y) in enumerate(secilen, 1)]
+                    ssl.append(F.NOT)
+                    tg_send(["\n".join(ssl)], dry=False, hedef="SS")
+            except Exception as e:
+                F.log(f"[Günlük10] SS listesi gönderilemedi: {type(e).__name__}")
             try:
                 S.kaydet_gunluk(iso, secilen, gonderildi=True)
             except Exception as e:

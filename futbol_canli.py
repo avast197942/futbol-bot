@@ -470,7 +470,8 @@ def satir(m, tur, d):
 
 # ------------------------------------------------------------------ telegram
 def tg_gonder(metin, dry):
-    chat = os.environ.get("FUTBOL_TELEGRAM_CHAT_ID", "").strip() or TG_CHAT_DEFAULT
+    import futbol_hedef as H   # yönlendirme: canlı takip edilen maçlar -> CANLI kanalı (yoksa eski kanal)
+    chat = H.chat("CANLI") or TG_CHAT_DEFAULT
     if dry:
         print(f"----- TELEGRAM KURU (kanal {chat}; GÖNDERİLMEDİ) -----\n{metin}\n-----", flush=True)
         return True
@@ -482,6 +483,7 @@ def tg_gonder(metin, dry):
         try:
             r = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=body), timeout=30).read().decode())
             if r.get("ok"):
+                H.mesaj_kaydet("CANLI", chat, r["result"].get("message_id"))
                 return True
         except urllib.error.HTTPError as e:
             log(f"telegram hatası {e.code}")
