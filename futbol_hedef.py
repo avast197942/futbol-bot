@@ -1,10 +1,16 @@
 """⚽ Telegram hedef sohbetleri (yönlendirme) ve sabit yasal uyarı. Yalnızca standart kütüphane; gizli bilgi içermez.
 
-Dört hedef:
-  CANLI   -> kanal  "Canlı Takip Edilen Maçlar"          (canlı tarayıcı uyarıları)
-  GUNLUK  -> kanal  "Günlük Belirlenen Maçlar"           (günlük/hafta sonu/ŞL raporları ve sonuç mesajları)
-  SS      -> kanal  "SS Alınacak Maçlar"                 (günlük listeden ekran görüntüsü alınacak maçlar)
-  UYE     -> GRUP   "Futbol Analiz - Üye SS ve Canlı Maç" (üyeler SS yazar/gönderir; bot orada cevaplar; korumasız)
+Hedefler (tek forum grubundaki konular; eski ayrı kanal/grup kurulumu geriye uyumlu olarak çalışmaya devam eder):
+  GUNLUK   -> 📅 Günlük Maç Tahminleri   (günlük/hafta sonu/ŞL raporları)
+  IY05     -> 📊 İ.Y 0.5 Alt/Üst
+  IYKORNER -> 🚩 İ.Y Korner Tahmini
+  IYMS     -> 🎯 İlk Yarı MS
+  MS       -> ⚽ MS (Maç Sonucu)
+  KG       -> 🤝 KG Var/Yok
+  CANLI    -> 🔴 Canlı Tahmin             (canlı tarayıcı uyarıları)
+  SONUC    -> 📋 Günlük Sonuç Raporu
+  SS       -> 📸 SS Alınacak Maçlar       (günlük listeden ekran görüntüsü alınacak maçlar)
+  UYE      -> 💬 Üye SS ve Sohbet         (üyeler SS yazar/gönderir; bot orada cevaplar; açık konu)
 
 Sohbet kimliği şu sırayla bulunur: ortam değişkeni FUTBOL_CHAT_<AD> -> state/chat_haritasi.json (bot sohbete eklenince başlığa göre
 kendiliğinden doldurulur) -> eski FUTBOL_TELEGRAM_CHAT_ID (geri dönüş; davranış değişmez). Belirtilmemiş hedefe gönderim yapılmaz.
@@ -16,6 +22,19 @@ HOME = os.environ.get("FUTBOL_HOME") or HERE
 MAP = os.path.join(HOME, "state", "chat_haritasi.json")
 
 BASLIK = {
+    "GUNLUK": "Günlük Maç Tahminleri",
+    "IY05": "İ.Y 0.5 Alt/Üst",
+    "IYKORNER": "İ.Y Korner Tahmini",
+    "IYMS": "İlk Yarı MS",
+    "MS": "MS (Maç Sonucu)",
+    "KG": "KG Var/Yok",
+    "CANLI": "Canlı Tahmin",
+    "SONUC": "Günlük Sonuç Raporu",
+    "SS": "SS Alınacak Maçlar",
+    "UYE": "Üye SS ve Sohbet",
+}
+# Eski ayrı kanal/grup başlıkları (geriye uyum: başlığa göre kimlik öğrenme ve üye grubu ayrımı bozulmasın)
+ESKI_BASLIK = {
     "CANLI": "Canlı Takip Edilen Maçlar",
     "GUNLUK": "Günlük Belirlenen Maçlar",
     "SS": "SS Alınacak Maçlar",
@@ -107,7 +126,16 @@ def ad_bul(baslik):
     for ad, b in BASLIK.items():
         if _norm(b) in n or n in _norm(b) and len(n) > 8:
             return ad
+    for ad, b in ESKI_BASLIK.items():
+        if _norm(b) in n or n in _norm(b) and len(n) > 8:
+            return ad
     return None
+
+
+def _uye_baslik_mi(baslik):
+    """Başlık üye sohbetine mi ait (yeni 'Üye SS ve Sohbet' ya da eski 'Futbol Analiz - Üye SS ve Canlı Maç')?"""
+    n = _norm(baslik)
+    return bool(n) and n in (_norm(BASLIK["UYE"]), _norm(ESKI_BASLIK["UYE"]))
 
 
 def kayit(chat_obj):
@@ -115,7 +143,7 @@ def kayit(chat_obj):
     ad = ad_bul(chat_obj.get("title"))
     if not ad:
         return None
-    if chat_obj.get("type") != "channel" and _norm(chat_obj.get("title")) != _norm(BASLIK["UYE"]):
+    if chat_obj.get("type") != "channel" and not _uye_baslik_mi(chat_obj.get("title")):
         return None            # kanal dışındaki gruplar forum akışıyla (forum_kur) işlenir
     d = _yukle(); h = d.setdefault("hedef", {})
     if str(h.get(ad)) != str(chat_obj["id"]):
@@ -164,10 +192,10 @@ def uyari_kur(tok, ad, chat_id, log=print):
     return bool(kk.get("sabit"))
 
 
-# ------------------------------------------------------------------ otomatik temizlik (yalnızca CANLI/GUNLUK/SS kanalları; UYE grubu ve sabit uyarı hariç)
+# ------------------------------------------------------------------ otomatik temizlik (UYE hariç tüm hedef kanallar/konular; UYE grubu/konusu ve sabit uyarı hariç)
 GUNLUK_LOG = os.path.join(HOME, "state", "kanal_mesajlari.jsonl")
 TEMIZ_SN = 47 * 3600          # Telegram deleteMessage 48 saatten eski mesajlarda çalışmaz
-KANALLAR = ("CANLI", "GUNLUK", "SS")
+KANALLAR = ("GUNLUK", "IY05", "IYKORNER", "IYMS", "MS", "KG", "CANLI", "SONUC", "SS")
 
 
 def mesaj_kaydet(ad, chat_id, message_id):
@@ -222,7 +250,10 @@ def temizle(tok, log=print):
 
 
 # ------------------------------------------------------------------ tek forum grubu (forex botundaki gibi: konular)
-KONULAR = [("CANLI", "🔴 Canlı Maçlar", True), ("GUNLUK", "📅 Günlük Maçlar", True),
+KONULAR = [("GUNLUK", "📅 Günlük Maç Tahminleri", True), ("IY05", "📊 İ.Y 0.5 Alt/Üst", True),
+           ("IYKORNER", "🚩 İ.Y Korner Tahmini", True), ("IYMS", "🎯 İlk Yarı MS", True),
+           ("MS", "⚽ MS (Maç Sonucu)", True), ("KG", "🤝 KG Var/Yok", True),
+           ("CANLI", "🔴 Canlı Tahmin", True), ("SONUC", "📋 Günlük Sonuç Raporu", True),
            ("SS", "📸 SS Alınacak Maçlar", True), ("UYE", "💬 Üye SS ve Sohbet", False)]   # (ad, konu adı, yalnız yöneticiye açık)
 
 
@@ -242,18 +273,19 @@ def forum_aday(chat_obj):
     """Adı 'futbol' içeren grup/süpergrup forum adayıdır; kaydeder. Döndürür: aday kimliği ya da None."""
     if chat_obj.get("type") not in ("group", "supergroup"):
         return None
-    if "futbol" not in _norm(chat_obj.get("title")) or _norm(chat_obj.get("title")) == _norm(BASLIK["UYE"]):
+    if "futbol" not in _norm(chat_obj.get("title")) or _uye_baslik_mi(chat_obj.get("title")):
         return None
     d = _yukle()
-    if (d.get("forum") or {}).get("chat") == chat_obj["id"] and forum():
-        return None
+    if (d.get("forum") or {}).get("chat") == chat_obj["id"] and forum() and all(a in forum()["konu"] for a, _n, _k in KONULAR):
+        return None                                  # kurulu ve tüm konular mevcut; eksik (yeni) konu varsa kurulum yeniden denenir
     if d.get("aday") != chat_obj["id"]:
         d["aday"] = chat_obj["id"]; _kaydet(d)
     return chat_obj["id"]
 
 
 def forum_kur(tok, chat_id, log=print):
-    """Grup hazırsa: açıklamaya yasal uyarı, 4 konu (ilk üçü yalnız yöneticiye açık), her konuda ve grupta sabit uyarı. Kısmi ilerleme kaydedilir.
+    """Grup hazırsa: açıklamaya yasal uyarı, KONULAR listesindeki konular (UYE hariç yalnız yöneticiye açık), her konuda ve grupta sabit uyarı.
+    Daha önce kurulmuş forumda eksik (yeni eklenen) konular açılır; mevcut konular korunur. Kısmi ilerleme kaydedilir.
     Eksik koşul varsa neyin eksik olduğunu state'e ('forum_durum') ve loga yazar; hiçbir şey değiştirmez. Döndürür: kuruldu mu."""
     d = _yukle()
     if forum() and str(forum()["chat"]) == str(chat_id) and all(a in forum()["konu"] and (d.get("forum_sabit") or {}).get(a) for a, _n, _k in KONULAR):

@@ -80,4 +80,17 @@ Kaynak siteler (Maçkolik, FotMob, football-data, ESPN, iddaa ve diğerleri) de�
 - Üç kanala giden her mesaj `state/kanal_mesajlari.jsonl`'a yazılır; dinleyici saatte bir 47 saati dolanları siler (Telegram 48 saatten eskiyi silemez). Sabit uyarı ve üye grubu silinmez.
 
 ### Tek forum grubu (konular)
-Adında "futbol" geçen bir grup/süpergrup, Konular açık ve bot yönetici (konu yönetme, sabitleme, bilgi, silme yetkileriyle) olunca bot kendiliğinden dört konu açar: 🔴 Canlı Maçlar, 📅 Günlük Maçlar, 📸 SS Alınacak Maçlar (bu üçü yalnız yöneticiye açık) ve 💬 Üye SS ve Sohbet (açık). Açıklamaya, her konuya ve gruba yasal uyarı yazılıp sabitlenir. Kimlikler `state/chat_haritasi.json` içindedir. Eksik koşul `forum_durum` alanına yazılır. Canlı, günlük ve SS listesi mesajları ilgili konuya gider; üye SS cevapları yalnızca son konuda verilir. 47 saatlik temizlik ilk üç konudaki bot mesajlarına uygulanır.
+Adında "futbol" geçen bir grup/süpergrup, Konular açık ve bot yönetici (konu yönetme, sabitleme, bilgi, silme yetkileriyle) olunca bot kendiliğinden on konu açar:
+
+1. 📅 Günlük Maç Tahminleri (GUNLUK)
+2. 📊 İ.Y 0.5 Alt/Üst (IY05)
+3. 🚩 İ.Y Korner Tahmini (IYKORNER)
+4. 🎯 İlk Yarı MS (IYMS)
+5. ⚽ MS (Maç Sonucu) (MS)
+6. 🤝 KG Var/Yok (KG)
+7. 🔴 Canlı Tahmin (CANLI)
+8. 📋 Günlük Sonuç Raporu (SONUC)
+9. 📸 SS Alınacak Maçlar (SS)
+10. 💬 Üye SS ve Sohbet (UYE)
+
+İlk dokuz konu yalnız yöneticiye açıktır; 💬 Üye SS ve Sohbet üyelere açıktır. Açıklamaya, her konuya ve gruba yasal uyarı yazılıp sabitlenir. Kimlikler `state/chat_haritasi.json` içindedir. Eksik koşul `forum_durum` alanına yazılır. Daha önce dört konuyla kurulmuş forumda eksik konular, gruptan bir sonraki mesaj/olay geldiğinde tamamlanır; eski "🔴 Canlı Maçlar" ve "📅 Günlük Maçlar" konuları yeniden adlandırılmaz, gerekirse elle silinebilir. Canlı, günlük ve SS listesi mesajları ilgili konuya gider; üye SS cevapları yalnızca son konuda verilir. 47 saatlik temizlik Üye SS ve Sohbet dışındaki konulardaki bot mesajlarına uygulanır.
