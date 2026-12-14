@@ -80,6 +80,14 @@ Kaynak siteler (Maçkolik, FotMob, football-data, ESPN, iddaa ve diğerleri) de�
 - Üç kanala giden her mesaj `state/kanal_mesajlari.jsonl`'a yazılır; dinleyici saatte bir 47 saati dolanları siler (Telegram 48 saatten eskiyi silemez). Sabit uyarı ve üye grubu silinmez.
 
 ### Tek forum grubu (konular)
+**Kurulum adımları**
+
+1. Telegram'da adında "futbol" geçen bir grup açın. Kanal olmaz: kanallarda Konular açılamaz ve bot kanalları forum adayı saymaz.
+2. Botu gruba ekleyin, grup ayarlarından Konular'ı açın; grup kendiliğinden süper gruba dönüşür.
+3. Botu yönetici yapın; "Konuları yönet" (`can_manage_topics`), mesaj silme ve sabitleme yetkileri açık olmalı. Eksik yetki `state/chat_haritasi.json` içindeki `forum_durum` alanına ve loga yazılır.
+4. Otomatik silme (auto-delete) kapalı olmalı; aksi halde sabitlenen yasal uyarılar silinir. Bot kendi mesajlarını 47 saatte zaten temizler.
+5. Gruba bir mesaj yazın ya da `forum_kur`'u elle çağırın. Telegram çok hızlı konu açmada 429 (retry after) verebilir; bot bir kez bekleyip o konuyu yeniden dener. Yine olmazsa kısmi ilerleme kaydedilir, sonraki çağrıda eksik konular açılır.
+
 Adında "futbol" geçen bir grup/süpergrup, Konular açık ve bot yönetici (konu yönetme, sabitleme, bilgi, silme yetkileriyle) olunca bot kendiliğinden on konu açar:
 
 1. 📅 Günlük Maç Tahminleri (GUNLUK)

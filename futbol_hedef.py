@@ -73,10 +73,25 @@ def _yukle():
 
 
 def _kaydet(d):
+    """Haritayı yazar. Windows'ta başka bir süreç (ör. çalışan dinleyici) MAP'i açık tutuyorsa os.replace
+    PermissionError ([WinError 5]) verebilir; bu yüzden kısa aralıklarla yeniden denenir, son çare MAP'e doğrudan yazılır."""
+    import time
     os.makedirs(os.path.dirname(MAP), exist_ok=True)
     tmp = MAP + ".tmp"
-    json.dump(d, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    os.replace(tmp, MAP)
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    for deneme in range(10):
+        try:
+            os.replace(tmp, MAP)
+            return
+        except PermissionError:
+            time.sleep(0.2)
+    with open(MAP, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
 
 
 def forum():
@@ -322,6 +337,12 @@ def forum_kur(tok, chat_id, log=print):
     for ad, konu_adi, kapali in KONULAR:
         if ad not in f["konu"]:
             r = _api(tok, "createForumTopic", chat_id=chat_id, name=konu_adi)
+            if r.get("error_code") == 429:          # çok hızlı istek: retry_after kadar bekle, bu konuyu bir kez daha dene
+                import time
+                bekle = min(float((r.get("parameters") or {}).get("retry_after") or 5) + 1, 60)
+                log(f"Telegram 429 ({konu_adi}); {bekle:.0f} sn beklenip yeniden denenecek")
+                time.sleep(bekle)
+                r = _api(tok, "createForumTopic", chat_id=chat_id, name=konu_adi)
             if not r.get("ok"):
                 _kaydet(d); return eksik(f"konu açılamadı ({konu_adi}): {r.get('error_code')} {str(r.get('description'))[:60]}")
             f["konu"][ad] = r["result"]["message_thread_id"]; _kaydet(d)
