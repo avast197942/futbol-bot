@@ -28,6 +28,7 @@ IZIN = os.path.join(C.STATE_D, "futbol_izinli.txt")
 GECMIS = os.path.join(C.STATE_D, "futbol_tgbot_gecmis.jsonl")
 KILIT_PORT = 47242
 GUNLUK_LIMIT = 150
+YONETICI_TTL = 300          # sn: getChatMember (kurucu/yönetici) sonucu önbellek süresi
 AD = "⚽ Futbol Analiz Botu"
 NOT = "İstatistiksel tahmindir, kesinlik yoktur; bahis tavsiyesi değildir."
 GEMINI_MODELLER = ("gemini-flash-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash")
@@ -492,10 +493,10 @@ class Bot:
         low = yol.lower()
         return veri, "image/png" if low.endswith(".png") else "image/webp" if low.endswith(".webp") else "image/jpeg"
 
-    def gonder(self, chat, metin, reply_to=None):
+    def gonder(self, chat, metin, reply_to=None, thread=None):
         if self.dry:
-            print(f"----- DRY-RUN (chat {chat}) -----\n{metin}\n-----", flush=True); return None
-        r = self.api("sendMessage", chat_id=chat, text=metin[:4000], disable_web_page_preview="true",
+            print(f"----- DRY-RUN (chat {chat}{', konu ' + str(thread) if thread else ''}) -----\n{metin}\n-----", flush=True); return None
+        r = self.api("sendMessage", chat_id=chat, text=metin[:4000], disable_web_page_preview="true", message_thread_id=thread,
                      reply_to_message_id=reply_to, allow_sending_without_reply="true")
         if not r.get("ok"):
             log(f"gönderim hatası {r.get('error_code')} {str(r.get('description') or '')[:80]} (sohbet {chat})")
@@ -519,6 +520,27 @@ class Bot:
                 pass
             self.yetkili = (time.time(), ids)
         return ids
+
+    def yonetici_mi(self, chat, msg):
+        """Forum grubunda mesajı yazan kurucu/yönetici mi? Anonim yönetici (sender_chat == grubun kendisi) yöneticidir; diğerleri için
+        getChatMember (status creator/administrator), sonuç YONETICI_TTL sn önbellekte; API hatasında yönetici sayılmaz (30 sn sonra yeniden sorulur)."""
+        if (msg.get("sender_chat") or {}).get("id") == chat:
+            return True
+        fr = msg.get("from") or {}
+        uid = fr.get("id")
+        if uid is None or fr.get("is_bot"):
+            return False
+        onb = self.__dict__.setdefault("yon_onb", {})
+        v = onb.get((chat, uid))
+        if v and time.time() < v[0]:
+            return v[1]
+        r = self.api("getChatMember", chat_id=chat, user_id=uid)
+        if r.get("ok"):
+            ok = (r.get("result") or {}).get("status") in ("creator", "administrator")
+            onb[(chat, uid)] = (time.time() + YONETICI_TTL, ok)
+            return ok
+        onb[(chat, uid)] = (time.time() + 30, False)
+        return False
 
     def hedef_ogren(self, upd):
         """Bot bir hedef sohbete eklenince/yönetici yapılınca ya da oradan mesaj gelince: kimliği başlığa göre kaydeder,
@@ -550,7 +572,8 @@ class Bot:
             return
         ch = msg["chat"]; chat = ch["id"]; mid = msg.get("message_id")
         uid = (msg.get("from") or {}).get("id")
-        if (msg.get("from") or {}).get("is_bot"):
+        anonim = (not kanal_mi) and ch.get("type") in ("group", "supergroup") and (msg.get("sender_chat") or {}).get("id") == chat   # grup adına yazan anonim yönetici
+        if (msg.get("from") or {}).get("is_bot") and not anonim:
             return
         metin = (msg.get("text") or msg.get("caption") or "").strip()
         kmd = (re.match(r"^/(\w+)", metin).group(1).lower() if re.match(r"^/(\w+)", metin) else "")
@@ -562,15 +585,25 @@ class Bot:
             if d and str(d.get("mime_type", "")).startswith("image/"):
                 foto = d["file_id"]; break
         fk = H.forum()
-        if fk and str(chat) == str(fk["chat"]) and not kanal_mi:     # forum grubu: yalnız "Üye SS ve Sohbet" konusunda cevap ver
-            if msg.get("message_thread_id") != fk["konu"].get("UYE"):
-                return
+        konu_k, yonetici, thread = None, False, None
+        if fk and str(chat) == str(fk["chat"]) and not kanal_mi:     # forum grubu: üyeye yalnız "Üye SS ve Sohbet" konusunda cevap; kurucu/yöneticiye her konuda
+            thread = msg.get("message_thread_id")
+            konu_k = H.konu_anahtari(thread, chat)
+            if konu_k != "UYE":
+                yonetici = self.yonetici_mi(chat, msg)
+                if not yonetici:
+                    return
+        sessiz = False
         uye = str(chat) == str(H.chat("UYE")) and H.ayarli_mi("UYE")     # "Üye SS ve Canlı Maç" grubu: herkes yazar/SS gönderir, bot orada cevaplar
         if uye and not kanal_mi:
             if ch.get("type") not in ("group", "supergroup"):
                 return
-            if not foto and not (kmd in ("soru", "analiz", "yardim", "start", "karne") or "?" in metin or (len(metin) <= 200 and soru_tipi(metin))):
+            normal = kmd in ("soru", "analiz", "yardim", "start", "karne") or "?" in metin or (len(metin) <= 200 and soru_tipi(metin))
+            # yönetici pazar konusuna (İ.Y 0.5, MS, KG...) kısa bir maç adı yazarsa da analiz edilir; maç bulunamazsa sessiz kalınır
+            yon_metin = yonetici and konu_k in H.PAZAR_KONULARI and 3 <= len(metin) <= 80 and not metin.startswith("/")
+            if not foto and not (normal or yon_metin):
                 return
+            sessiz = bool(yon_metin and not normal and not foto)
         elif kanal_mi:
             if chat != KANAL:
                 return
@@ -612,6 +645,10 @@ class Bot:
         if SS_AKTIF and (foto or kmd == "karne" or metin_k):
             is_ = {"tur": "foto", "file_id": foto, "notu": metin_k} if foto else ({"tur": "karne"} if kmd == "karne" else {"tur": "metin", "metin": metin_k})
             is_.update(ts=time.time(), chat=chat, mid=mid, user=uid, kanal=kanal_mi, grup=mg)
+            if thread is not None:                  # forum grubu: konu anahtarı + yönetici bilgisi + cevabın gideceği konu (eski işlerde bu alanlar yoktur = tam analiz)
+                is_.update(konu=konu_k, yonetici=yonetici, thread=thread)
+            if sessiz:
+                is_["sessiz"] = True
             if self.dry:
                 print("----- DRY-RUN SS KUYRUĞU -----\n" + json.dumps(is_, ensure_ascii=False) + "\n-----", flush=True); return
             ss_kuyruga(is_)

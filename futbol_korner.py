@@ -283,20 +283,32 @@ def kisa(k):
     return f"İY ~{sy(k['mu_iy'])} · MS ~{sy(k['mu_ms'])} → {_oneri_txt(k)}"
 
 
+def _veri_satiri(k, iddaa=None):
+    yer = "iç saha" if not k.get("yedek") else "son"
+    yer2 = "deplasman" if not k.get("yedek") else "son"
+    return (f"Korner verisi ({k['kaynak']}): {k['ev']} {k['ev_sez']} sezon {k['ev_n']} {yer} maç (kazandığı {sy(k['ev_kaz'])} / verdiği {sy(k['ev_ver'])}), "
+            f"{k['dep']} {k['dep_sez']} sezon {k['dep_n']} {yer2} maç ({sy(k['dep_kaz'])} / {sy(k['dep_ver'])}); "
+            + (f"H2H {k['h2h_n']} maç ort. {sy(k['h2h_ort'])}" if k.get("h2h_n") else "H2H korner verisi yok")
+            + "; son 6 maç ×2; İY korner kaynakta yok → MS beklentisinin %45'i (varsayım)"
+            + (f"; iddaa korner oranı: {iddaa}" if iddaa else "; iddaa korner oranı: alınamadı"))
+
+
 def tam(k, iddaa=None):
     """SS / soru cevabı: iki satır."""
     if not k or k.get("yok"):
         return [f"Korner: {YETERSIZ}, pas" + (f" ({k['yok']})" if k and k.get("yok") else "")]
     a = (f"Korner: İY beklenen {sy(k['mu_iy'])} (3.5Ü {pc(k['p_iy']['3.5'])} · 4.5Ü {pc(k['p_iy']['4.5'])}) · MS beklenen {sy(k['mu_ms'])} "
          f"(8.5Ü {pc(k['p_ms']['8.5'])} · 9.5Ü {pc(k['p_ms']['9.5'])} · 10.5Ü {pc(k['p_ms']['10.5'])}) → öneri: {_oneri_txt(k)}")
-    yer = "iç saha" if not k.get("yedek") else "son"
-    yer2 = "deplasman" if not k.get("yedek") else "son"
-    b = (f"Korner verisi ({k['kaynak']}): {k['ev']} {k['ev_sez']} sezon {k['ev_n']} {yer} maç (kazandığı {sy(k['ev_kaz'])} / verdiği {sy(k['ev_ver'])}), "
-         f"{k['dep']} {k['dep_sez']} sezon {k['dep_n']} {yer2} maç ({sy(k['dep_kaz'])} / {sy(k['dep_ver'])}); "
-         + (f"H2H {k['h2h_n']} maç ort. {sy(k['h2h_ort'])}" if k.get("h2h_n") else "H2H korner verisi yok")
-         + "; son 6 maç ×2; İY korner kaynakta yok → MS beklentisinin %45'i (varsayım)"
-         + (f"; iddaa korner oranı: {iddaa}" if iddaa else "; iddaa korner oranı: alınamadı"))
-    return [a, b]
+    return [a, _veri_satiri(k, iddaa)]
+
+
+def tam_iy(k, iddaa=None):
+    """Yalnız İY korner (İ.Y Korner konusu): aynı hesap, MS korner bölümü gösterilmez."""
+    if not k or k.get("yok"):
+        return [f"İY Korner: {YETERSIZ}, pas" + (f" ({k['yok']})" if k and k.get("yok") else "")]
+    oner = f"İY {k['oneri_iy']} ({pc(k['oneri_iy_p'])})" if k.get("oneri_iy") else "pas (net sinyal yok)"
+    a = f"İY Korner: beklenen {sy(k['mu_iy'])} (3.5Ü {pc(k['p_iy']['3.5'])} · 4.5Ü {pc(k['p_iy']['4.5'])}) → öneri: {oner}"
+    return [a, _veri_satiri(k, iddaa)]
 
 
 def ekle(rows):

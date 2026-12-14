@@ -500,6 +500,43 @@ def ms_1x2(le, ld):
     return p1 / z, px / z, 1 - (p1 + px) / z
 
 
+def iyms_dagilim(l1e, l1d, le, ld, n=9):
+    """Yalnız gösterim: analiz() içinde hesaplanmış beklenen goller (İY: l1e+l1d, MS: le+ld) üzerinden Poisson İY/MS 9 kombinasyonu.
+    2. yarı beklentisi = MS - İY (en az 0.05). -> ({'1/1': p, ...}, {'1': p, 'X': p, '2': p} İY sonucu)"""
+    l2e, l2d = max(le - l1e, 0.05), max(ld - l1d, 0.05)
+    def fark(a, b):
+        pa = [math.exp(-a) * a ** i / math.factorial(i) for i in range(n)]
+        pb = [math.exp(-b) * b ** i / math.factorial(i) for i in range(n)]
+        d = {}
+        for i in range(n):
+            for j in range(n):
+                d[i - j] = d.get(i - j, 0.0) + pa[i] * pb[j]
+        z = sum(d.values()) or 1.0
+        return {k: v / z for k, v in d.items()}
+    d1, d2 = fark(l1e, l1d), fark(l2e, l2d)
+    sym = lambda x: "1" if x > 0 else ("X" if x == 0 else "2")
+    kom, iy = {}, {"1": 0.0, "X": 0.0, "2": 0.0}
+    for a, pa in d1.items():
+        iy[sym(a)] += pa
+        for b, pb in d2.items():
+            k = sym(a) + "/" + sym(a + b)
+            kom[k] = kom.get(k, 0.0) + pa * pb
+    return kom, iy
+
+
+# Yönetici/kurucu SS'i: atıldığı konuya göre yalnız o pazarın analizi (sunum katmanı; hesaplar aynı). "konu" işareti = konu filtreli cevap (canlı ek blok yok).
+KONU_TIP = {"IY05": {"iy"}, "IYKORNER": {"kor_iy"}, "IYMS": {"iyms"}, "MS": {"ms", "1x2"}, "KG": {"kg"}}
+
+
+def is_tip(is_):
+    """Kuyruk işinden pazar kümesi. Yönetici + pazar konusu -> o konunun pazarı; diğer her durumda (UYE, GUNLUK, CANLI, SONUC, SS, bilinmeyen,
+    'konu' alanı olmayan eski işler) eskisi gibi metindeki soru tipi (yoksa None = tam analiz)."""
+    k = is_.get("konu")
+    if is_.get("yonetici") and k in KONU_TIP:
+        return set(KONU_TIP[k]) | {"konu"}
+    return T.soru_tipi((is_.get("notu") if is_.get("tur") == "foto" else is_.get("metin")) or "")
+
+
 def analiz(m, ss=None, once=None, tip=None):
     """m: satir_dict. ss: görüntüden okunan maç (oran/istatistik). once: bu tarihten önceki veri (geri test).
     tip: None (tam cevap) ya da {'iy','kg','ms','1x2'} alt kümesi (yalnız sorulan pazar, kısa cevap). -> (metin, kayıt)"""
@@ -593,7 +630,7 @@ def analiz(m, ss=None, once=None, tip=None):
         ip = io if et.endswith("ÜST") else 1 - io
         if po - ip >= DEGER_FARK:
             ms_s += f" · 💎 değerli (iddaa ima %{ip * 100:.0f})"
-    kor = korner_bul(m, Hm, Am, once) if (not tip or "kor" in tip) else None     # KA-21
+    kor = korner_bul(m, Hm, Am, once) if (not tip or "kor" in tip or "kor_iy" in tip) else None     # KA-21
     satir = [bas, f"İY gol: {iy_s}", f"KG: {kg_s}", f"MS gol: {ms_s}"] + KR.tam(kor) + [veri,
              f"Form (son 6, İY gol): {m['ev']} {form_txt(Hm)}, {m['dep']} {form_txt(Am)} · beklenen İY gol {l1e:.2f}+{l1d:.2f}, MS {le:.2f}+{ld:.2f}",
              f"Kadro: {kad_txt}" + (" → güven bir kademe düşürüldü" if kad_eksik else ""),
@@ -623,9 +660,18 @@ def analiz(m, ss=None, once=None, tip=None):
                 kisa.append(f"MS 1/X/2 (Poisson): 1 {pct(p1)} · X {pct(px)} · 2 {pct(p2)}")
             kisa.append(f"Veri: {m['ev']} {Hs} sezon, evde 2.5Ü {oran(Hv['r_u25'], Hv['n'])}; {m['dep']} {As} sezon, deplasmanda 2.5Ü {oran(Av['r_u25'], Av['n'])}; "
                         f"H2H son {h2n}: 2.5Ü {oran(sum(1 for x in h2 if x['h'] + x['a'] >= 3), h2n) if h2 else 'yok'}; beklenen gol {le:.2f}+{ld:.2f}")
+        if "iyms" in tip:
+            kom, iy3 = iyms_dagilim(l1e, l1d, le, ld)
+            ilk = sorted(kom.items(), key=lambda x: -x[1])[:3]
+            kisa.append("İlk Yarı/MS (İY/MS, 1=ev sahibi X=beraberlik 2=deplasman): " + " · ".join(f"{k_} {pct(p_)}" for k_, p_ in ilk) + f" → en olası {ilk[0][0]}")
+            kisa.append("İY sonucu: " + " · ".join(f"{k_} {pct(iy3[k_])}" for k_ in "1X2"))
+            kisa.append(f"Veri: Poisson, beklenen gol İY {l1e:.2f}+{l1d:.2f}, MS {le:.2f}+{ld:.2f} (2. yarı = MS − İY); {m['ev']} {Hs} sezon {Ht['n']} maç, {m['dep']} {As} sezon {At['n']} maç. "
+                        "Not: İY/MS bu botta düşük isabetli bir pazardır (geri testte İY sonucu ≈%42, MS sonucu ≈%46); bilgi amaçlıdır.")
         if "kor" in tip:
             kisa += KR.tam(kor)
-        if kad_eksik and tip != {"kor"}:
+        if "kor_iy" in tip:
+            kisa += KR.tam_iy(kor)
+        if kad_eksik and not (tip <= {"kor", "kor_iy", "konu"}):
             kisa.append(f"Kadro: {kad_txt} → güven bir kademe düşürüldü")
         # karne yalnız sorulan pazarları tutsun
         if "iy" not in tip:
@@ -680,7 +726,7 @@ def mac_mesaji(m, ss=None, once=None, tip=None):
     metin, kayit = analiz(m, ss, once, tip)
     if m["durum"] in (1, 2, 3):
         try:
-            ek = canli_ek(m, kayit)
+            ek = canli_ek(m, kayit) if not (tip and "konu" in tip) else ""
             if ek:
                 metin += "\n" + ek
         except Exception as e:
@@ -916,38 +962,42 @@ def _toplu_grup(is_, simdi=None):
 def is_isle(bot, is_):
     chat, mid = is_.get("chat"), is_.get("mid")
     t0 = time.time(); ozetler = []
+    kw = {"thread": is_["thread"]} if is_.get("thread") else {}        # forum: cevap aynı konuya (yalnız konu kimliği varsa)
+    gon = lambda metin: bot.gonder(chat, metin, mid, **kw)
     try:
         if is_.get("tur") == "karne":
-            karne_isle(); bot.gonder(chat, karne_ozet(), mid); return
+            karne_isle(); gon(karne_ozet()); return
         if is_.get("tur") == "foto":
             img, mime = bot.indir(is_["file_id"])
-            sonuc, model = analiz_gorsel(img, mime, is_.get("notu") or "", tip=T.soru_tipi(is_.get("notu") or ""))
+            sonuc, model = analiz_gorsel(img, mime, is_.get("notu") or "", tip=is_tip(is_))
         else:
             m, s = mac_ara(metin=T.soru_temizle(is_.get("metin") or ""))
             if m:
-                sonuc = [mac_mesaji(m, tip=T.soru_tipi(is_.get("metin") or ""))]
+                sonuc = [mac_mesaji(m, tip=is_tip(is_))]
+            elif is_.get("sessiz"):                  # yönetici konudaki sıradan yazı (maç değil): cevap verme
+                log("yönetici metni maç değil; cevap verilmedi"); return
             else:
                 sonuc = [T.analiz_metin(is_.get("metin") or "")]
         grup = _toplu_grup(is_) if is_.get("tur") == "foto" else None
         for metin, kayit in sonuc:
             mk = kayit.get("mkid") if isinstance(kayit, dict) else None
             if grup is not None and mk is not None and mk in grup:      # aynı toplu gönderimde aynı maç ikinci kez
-                bot.gonder(chat, f"{AD}\n↩️ {kayit.get('ev')} - {kayit.get('dep')} maçı bu toplu gönderimde zaten analiz edildi; tekrar yazmadım.", mid)
+                gon(f"{AD}\n↩️ {kayit.get('ev')} - {kayit.get('dep')} maçı bu toplu gönderimde zaten analiz edildi; tekrar yazmadım.")
                 ozetler.append({"mkid": mk, "ev": kayit.get("ev"), "dep": kayit.get("dep"), "tekrar": True})
                 continue
             if grup is not None and mk is not None:
                 grup.add(mk)
-            bot.gonder(chat, metin, mid)
+            gon(metin)
             if not is_.get("test"):
                 karne_ekle(kayit, chat)
             ozetler.append({k: kayit.get(k) for k in ("mkid", "ev", "dep", "iy", "kg", "msu", "pas") if isinstance(kayit, dict)})
     except Exception as e:
         log("iş hatası " + type(e).__name__ + " " + F.redact(str(e))[:150])
-        bot.gonder(chat, f"{AD}\nAnaliz yapılamadı ({type(e).__name__}). Biraz sonra tekrar deneyin.", mid)
+        gon(f"{AD}\nAnaliz yapılamadı ({type(e).__name__}). Biraz sonra tekrar deneyin.")
     finally:
         try:
             with open(GECMIS, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"ts": F.now().isoformat(timespec="seconds"), "chat": chat, "user": is_.get("user"), "tur": is_.get("tur"),
+                f.write(json.dumps({"ts": F.now().isoformat(timespec="seconds"), "chat": chat, "user": is_.get("user"), "tur": is_.get("tur"), "konu": is_.get("konu"),
                                     "sn": round(time.time() - t0, 1), "ozet": ozetler}, ensure_ascii=False) + "\n")
         except Exception:
             pass

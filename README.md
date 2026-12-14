@@ -62,10 +62,28 @@ Saatlerin doğru olması için PC saat dilimi Türkiye saati (TSİ, Europe/Istan
 
 Gizli bilgiler yalnızca ortam değişkenlerinde durur. `.env`, `state/`, `logs/`, `rapor/` ve `cache/` depoya eklenmez.
 
+### Kurucu/yönetici SS'i: konuya göre analiz
+
+Grubun kurucusu ve yöneticileri (anonim yönetici dahil) ekran görüntüsünü ya da maç adını **her konuya** atabilir; bot cevabı aynı konuda, atılan mesaja yanıt olarak yazar. Yönetici denetimi `getChatMember` ile yapılır (kurucu/yönetici), sonuç 5 dakika önbellekte tutulur. Üyeler eskisi gibi yalnız 💬 Üye SS ve Sohbet konusunda cevap alır; diğer konulara yazdıkları yok sayılır.
+
+Analiz yalnızca atıldığı konunun pazarını gösterir (hesaplar aynıdır, yalnız sunum süzülür):
+
+| Konu | Cevapta görünen |
+|---|---|
+| 📊 İ.Y 0.5 Alt/Üst | yalnız İY 0,5 Alt/Üst |
+| 🚩 İ.Y Korner Tahmini | yalnız İY korner (MS korner satırı yok) |
+| 🎯 İlk Yarı MS | yalnız İY/MS (en olası 3 kombinasyon + İY sonucu) |
+| ⚽ MS (Maç Sonucu) | MS 1/X/2 + MS gol çizgisi (0.5–3.5 Üst) |
+| 🤝 KG Var/Yok | yalnız KG |
+| 💬 Üye SS ve Sohbet, Günlük, Canlı, Sonuç, SS, Genel ya da bilinmeyen konu | tam analiz (değişmedi) |
+
+İlk yarı/MS dağılımı Maçkolik tabanlı SS analizinde hesaplanan beklenen gollerden (İY ve MS) Poisson ile türetilir; 2. yarı beklentisi MS − İY'dir. Bu pazar düşük isabetlidir, bilgi amaçlıdır. Konu filtreli cevaplarda canlı maç ek bloğu yazılmaz; altbilgi (kaynak + "istatistiksel tahmindir, bahis tavsiyesi değildir") korunur. Kuyruk işleri `konu`, `yonetici`, `thread` alanlarını taşır; bu alanları olmayan eski işler tam analiz alır. Yönetici, pazar konusuna yalnız kısa bir maç adı yazarsa (soru işareti olmadan) maç bulunursa analiz edilir, bulunamazsa bot sessiz kalır.
+
 ## Test
 
 ```bash
 python3 tests/test_ss_bot.py
+python3 tests/test_konu_yonetici.py
 ```
 
 Ağ çağrısı yapmaz ve Telegram'a göndermez.

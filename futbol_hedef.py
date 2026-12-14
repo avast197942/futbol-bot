@@ -110,6 +110,22 @@ def konu(ad, chat_id=None):
     return f["konu"][ad]
 
 
+PAZAR_KONULARI = ("IY05", "IYKORNER", "IYMS", "MS", "KG")      # yönetici SS'inin yalnız o pazara göre analiz edildiği konular
+
+
+def konu_anahtari(thread_id, chat_id=None):
+    """Forum konu kimliği -> konu anahtarı (GUNLUK, IY05, ... UYE); bilinmeyen konu / Genel konu / forum dışı sohbet için None."""
+    f = forum()
+    if not f or thread_id is None:
+        return None
+    if chat_id is not None and str(chat_id) != str(f["chat"]):
+        return None
+    for ad, tid in f["konu"].items():
+        if str(tid) == str(thread_id):
+            return ad
+    return None
+
+
 def ayarli_mi(ad):
     """Bu hedef için özel bir sohbet/konu tanımlı mı (eski kanal geri dönüşü hariç)?"""
     return bool(_env("FUTBOL_CHAT_" + ad) or (_yukle().get("hedef") or {}).get(ad) or konu(ad))
