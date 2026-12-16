@@ -387,7 +387,8 @@ def tg_send(parts, dry, hedef="GUNLUK"):
                 time.sleep(2)
         ok = ok and sent
         time.sleep(1.2)
-    F.log(f"Telegram: {len(msgs)} mesaj {'gönderildi' if ok else 'gönderilirken hata oluştu'} (kanal {chat})")
+    F.log(f"Telegram: {len(msgs)} mesaj {'gönderildi' if ok else 'gönderilirken hata oluştu'} (kanal {chat}, hedef {hedef}"
+          + (f", konu {H.konu(hedef, chat)}" if H.konu(hedef, chat) else "") + ")")
     return ok
 
 
@@ -800,6 +801,96 @@ def g10_satirlar(i, r, yon, py, uzun=False):
             f"    Gerekçe: {g10_gerekce(r, yon)}"]
 
 
+# ----------------------------------------------------------------------------- forum pazar konuları (yalnızca yönlendirme/sunum)
+# Günlük liste GUNLUK konusuna gittikten sonra aynı seçim, her pazar için kendi konusuna ayrıca yazılır. Hesaplar değişmez;
+# yalnızca günlük listede zaten hesaplanmış değerler (İY 0,5, korner, İY/MS combo, MS 1/X/2, MS gol, KG) pazara göre gösterilir.
+PAZAR_BASLIK = {"IY05": "📊 İ.Y 0.5 Alt/Üst", "IYKORNER": "🚩 İ.Y Korner Tahmini", "IYMS": "🎯 İlk Yarı MS (İY/MS)",
+                "MS": "⚽ MS (Maç Sonucu)", "KG": "🤝 KG Var/Yok"}
+
+
+def _pazar_zaman(r):
+    return r["saat"] if not sonraki_gun(r) else f"{r['tarih'][8:]}.{r['tarih'][5:7]} {r['saat']}"
+
+
+def pazar_satirlari(ad, r, yon, py):
+    """Bir maçın yalnızca ilgili pazar satırları (girintili)."""
+    if ad == "IY05":
+        return [f"    İY 0,5 {yon} {pct(py)} · güven {r['guven']}", f"    {s20_satir(r)}"]
+    if ad == "IYKORNER":
+        return ["    " + KR.tam_iy(r.get("korner"))[0]]
+    if ad == "IYMS":
+        cb = r.get("combo") or []
+        if not cb:
+            return ["    İY/MS: veri yok"]
+        return ["    İY/MS: " + " · ".join(f"{c} {pct(p)}" for c, p in cb[:3]) + f" → en olası {cb[0][0]}"]
+    if ad == "MS":
+        if r.get("ms"):
+            so, po = g10_oneri(r["ms"])
+            l1 = f"    MS 1/X/2: {g10_dagilim(r['ms'])} → öneri: MS {so} ({pct(po)})"
+        else:
+            l1 = "    MS 1/X/2: veri yok"
+        return [l1, msu_satir(r)]
+    if ad == "KG":
+        return [kg_satir(r)]
+    return []
+
+
+def pazar_mesajlari(secilen, iso, iso2):
+    """secilen = [(analyze_match çıktısı, yön)] -> {konu: [mesaj, ...]}. İY kornerde verisi olan maç yoksa kısa bilgi yazılır."""
+    out = {}
+    donem = f"{gun_etiket(iso)} {G10_SAAT} TSİ → {gun_etiket(iso2)} {G10_BITIS} TSİ"
+    for ad, bas in PAZAR_BASLIK.items():
+        satirlar = [(r, yon) for r, yon in secilen]
+        if ad == "IYKORNER":
+            satirlar = [(r, yon) for r, yon in satirlar if r.get("korner") and not r["korner"].get("yok")]
+        bas_ = f"{bas} — günlük liste — {donem}"
+        if not satirlar:
+            out[ad] = [bas_ + "\nBugün bu pazar için uygun (verisi yeterli) maç yok.\n\n" + F.NOT]
+            continue
+        blok = []
+        for i, (r, yon) in enumerate(satirlar, 1):
+            _, py = g10_yon(r)
+            L = F.REGK[r["lig"]]
+            blok.append("\n".join([f"{i}) {_pazar_zaman(r)} {mac_adi(r)}", f"    {L['ulke']} {L['ad']}"] + pazar_satirlari(ad, r, yon, py)))
+        parts, cur = [bas_], ""
+        for b_ in blok:
+            if cur and len(cur) + len(b_) + 2 > 3800:
+                parts.append(cur); cur = b_
+            else:
+                cur = b_ if not cur else cur + "\n\n" + b_
+        if cur:
+            parts.append(cur)
+        if ad == "IYMS":
+            parts.append("Not: İY/MS bu botta düşük isabetli bir pazardır; bilgi amaçlıdır. " + F.NOT)
+        elif ad == "IYKORNER":
+            parts.append("İY korner hiçbir ücretsiz kaynakta yok: MS korner beklentisinin %45'i alınır (varsayım, İY tahmini). " + F.NOT)
+        else:
+            parts.append(F.NOT)
+        out[ad] = parts
+    return out
+
+
+def pazar_konularina_gonder(secilen, iso, iso2, dry=False):
+    """Günlük listeyi pazar konularına (IY05, IYKORNER, IYMS, MS, KG) gönderir. Yalnızca tek forum grubu kuruluysa çalışır."""
+    import futbol_hedef as H
+    if not H.forum():
+        return
+    try:
+        msj = pazar_mesajlari(secilen, iso, iso2)
+    except Exception as e:
+        F.log(f"[Günlük10] pazar konusu mesajları hazırlanamadı: {type(e).__name__}: {e}")
+        return
+    for ad, parts in msj.items():
+        if H.konu(ad) is None:
+            continue
+        try:
+            if dry:
+                print(f"----- KURU ÇALIŞMA: konu {ad} -----", flush=True)
+            tg_send(parts, dry=dry, hedef=ad)
+        except Exception as e:
+            F.log(f"[Günlük10] {ad} konusuna gönderilemedi: {type(e).__name__}")
+
+
 def cmd_gunluk10():
     """Günlük liste (10-20 maç): o gün 19:00 TSİ'den ertesi gün 06:00 TSİ'ye kadar başlayan maçlardan (İngiltere, Almanya, Fransa, Belçika, Hollanda, İspanya, İtalya, Ukrayna, Brezilya, Arjantin; 1. lig öncelikli, 10'a ulaşmak için 2. lig)
     en güçlü istatistik sinyaline sahip en çok 20 maç: İY 0,5 ÜST/ALT beklentisi, İY/MS beklentisi, son 20 maç, kısa gerekçe. Kanala günde bir kez.
@@ -947,6 +1038,8 @@ def cmd_gunluk10():
     F.log(f"[Günlük10] rapor yazıldı: {pth} ({len(mdt)} karakter), toplam {time.time() - t0:.0f} sn")
     if dry or not off:
         sent = tg_send(parts, dry=dry)
+        if dry:
+            pazar_konularina_gonder(secilen, iso, iso2, dry=True)
         if sent and not dry:
             try:    # SS Alınacak Maçlar kanalı: bugünkü seçimden ekran görüntüsü alınacak maçların kısa listesi (yalnızca kanal tanımlıysa)
                 import futbol_hedef as H
@@ -957,6 +1050,7 @@ def cmd_gunluk10():
                     tg_send(["\n".join(ssl)], dry=False, hedef="SS")
             except Exception as e:
                 F.log(f"[Günlük10] SS listesi gönderilemedi: {type(e).__name__}")
+            pazar_konularina_gonder(secilen, iso, iso2)      # pazar konuları: İY 0.5, İY Korner, İY/MS, MS, KG
             try:
                 S.kaydet_gunluk(iso, secilen, gonderildi=True)
             except Exception as e:

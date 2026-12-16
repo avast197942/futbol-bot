@@ -571,6 +571,12 @@ def calistir(tur, tg_send, dry=False, yeniden=False, no_telegram=False, bid=None
         F.log(f"[Sonuç] rapor yazıldı: {pth} ({len(md)} karakter)")
         if not no_telegram or dry:
             ok = tg_send(T, dry=dry)
+            try:    # forum: sonuç raporu ayrıca 📋 Günlük Sonuç Raporu konusuna (yalnızca yönlendirme; rapor metni aynı)
+                import futbol_hedef as H
+                if H.konu("SONUC") is not None:
+                    tg_send(T, dry=dry, hedef="SONUC")
+            except Exception as e:
+                F.log(f"[Sonuç] SONUC konusuna gönderilemedi: {type(e).__name__}")
         else:
             ok = True; F.log("Telegram: KAPALI (--no-telegram)")
         if not dry and ok:
