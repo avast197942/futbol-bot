@@ -585,7 +585,14 @@ def cmd_rapor():
     if dry or not off:
         kap = (f"{len(fx)} maç, {len(var)} lig; analiz edilen {len(res)}, sıralanabilen {sum(len(v) for v in per_day.values())}, veri yetersiz "
                f"{len(res) - sum(len(v) for v in per_day.values())}." + (f" Fikstürü alınamayan gün: {', '.join(err)}." if err else ""))
-        if tg_send(telegram_mesajlari(per_day, dl, top, kap, com, com2, a4), dry=dry) and not dry and bid:
+        gitti = tg_send(telegram_mesajlari(per_day, dl, top, kap, com, com2, a4), dry=dry)
+        if gitti or dry:           # pazar konuları: raporun listelediği maçlardan yalnızca o pazarda tahmini olanlar
+            try:
+                pazar_konularina_gonder(rapor_pazar_maclari(per_day, dl, top, 5, a4, 3), dl[0], dl[-1], dry=dry,
+                                        kaynak="hafta sonu raporu", donem=f"{tr_date(dl[0])} – {tr_date(dl[-1])} (TSİ)", etiket="Hafta sonu")
+            except Exception as e:
+                F.log(f"[Hafta sonu] pazar konularına gönderilemedi: {type(e).__name__}: {e}")
+        if gitti and not dry and bid:
             S.isaretle(bid)        # liste kanala gitti -> maç sonu kontrolüne dahil
     else:
         F.log("Telegram: KAPALI (--no-telegram veya FUTBOL_TELEGRAM=0)")
@@ -709,7 +716,14 @@ def cmd_ucl(hedef=None):
         if com2:
             parts.append("💬 MS yorumu (ücretsiz model)\n" + com2)
         parts.append("Düşük örneklem uyarısı: ŞL'de takım başına maç sayısı azdır. Güven etiketi kalibre olasılığın gücüne ve veri miktarına göre verilir. " + KD.NOT_KADRO + " " + F.NOT)
-        if tg_send(parts, dry=dry) and not dry and ucl_bid:
+        gitti = tg_send(parts, dry=dry)
+        if gitti or dry:           # pazar konuları: ŞL raporunun listelediği maçlardan yalnızca o pazarda tahmini olanlar
+            try:
+                pazar_konularina_gonder(rapor_pazar_maclari(per_day, [iso], top, 0, a4, 6), iso, iso, dry=dry,
+                                        kaynak="Şampiyonlar Ligi raporu", donem=f"{gun_etiket(iso)} (TSİ)", etiket="UCL")
+            except Exception as e:
+                F.log(f"[UCL] pazar konularına gönderilemedi: {type(e).__name__}: {e}")
+        if gitti and not dry and ucl_bid:
             S.isaretle(ucl_bid)
     else:
         F.log("Telegram: KAPALI (--no-telegram veya FUTBOL_TELEGRAM=0)")
@@ -853,14 +867,16 @@ def pazar_tahmini_var(ad, r):
     return False
 
 
-def pazar_mesajlari(secilen, iso, iso2):
+def pazar_mesajlari(secilen, iso, iso2, kaynak="günlük liste", donem=None):
     """secilen = [(analyze_match çıktısı, yön)] -> {konu: [mesaj, ...]}. Her konu yalnızca o pazarda tahmini olan maçları alır;
-    konu boş kalırsa kısa bilgi yazılır."""
+    konu boş kalırsa kısa bilgi yazılır. kaynak/donem: başlık (günlük liste, hafta sonu raporu, ŞL raporu)."""
     out = {}
-    donem = f"{gun_etiket(iso)} {G10_SAAT} TSİ → {gun_etiket(iso2)} {G10_BITIS} TSİ"
+    tarihli = donem is not None          # birden çok günü kapsayan rapor: saatin yanına tarih
+    if donem is None:
+        donem = f"{gun_etiket(iso)} {G10_SAAT} TSİ → {gun_etiket(iso2)} {G10_BITIS} TSİ"
     for ad, bas in PAZAR_BASLIK.items():
         satirlar = [(r, yon) for r, yon in secilen if pazar_tahmini_var(ad, r)]
-        bas_ = f"{bas} — günlük liste — {donem}"
+        bas_ = f"{bas} — {kaynak} — {donem}"
         if not satirlar:
             out[ad] = [bas_ + "\nBugün bu pazar için uygun maç yok.\n\n" + F.NOT]
             continue
@@ -868,7 +884,8 @@ def pazar_mesajlari(secilen, iso, iso2):
         for i, (r, yon) in enumerate(satirlar, 1):
             py = g10_yon(r)[1] if r.get("p") is not None else None
             L = F.REGK[r["lig"]]
-            blok.append("\n".join([f"{i}) {_pazar_zaman(r)} {mac_adi(r)}", f"    {L['ulke']} {L['ad']}"] + pazar_satirlari(ad, r, yon, py)))
+            zaman = f"{r['tarih'][8:]}.{r['tarih'][5:7]} {r['saat']}" if tarihli else _pazar_zaman(r)
+            blok.append("\n".join([f"{i}) {zaman} {mac_adi(r)}", f"    {L['ulke']} {L['ad']}"] + pazar_satirlari(ad, r, yon, py)))
         parts, cur = [bas_], ""
         for b_ in blok:
             if cur and len(cur) + len(b_) + 2 > 3800:
@@ -887,15 +904,41 @@ def pazar_mesajlari(secilen, iso, iso2):
     return out
 
 
-def pazar_konularina_gonder(secilen, iso, iso2, dry=False):
-    """Günlük listeyi pazar konularına (IY05, IYKORNER, IYMS, MS, KG) gönderir. Yalnızca tek forum grubu kuruluysa çalışır."""
+def rapor_pazar_maclari(per_day, gunler, top, top_ist, a4=None, top_sonuc=0):
+    """Hafta sonu / ŞL raporunun Telegram'da listelediği maçlar (sıralı, tekrarsız): her günün genel ilk top'u, istenen ülkelerden ilk
+    top_ist ve MS sonuç analizindeki her gün/sonuç için ilk top_sonuc maç. -> [(r, yön)]."""
+    sec, gor = [], set()
+    def ekle(r):
+        k = (r.get("lig"), r.get("ev"), r.get("dep"), r.get("tarih"))
+        if k not in gor:
+            gor.add(k); sec.append(r)
+    for d in gunler:
+        lst = per_day.get(d, [])
+        for r in lst[:top]:
+            ekle(r)
+        if top_ist:
+            for r in [x for x in lst if F.REGK[x["lig"]]["grup"] == "istenen"][:top_ist]:
+                ekle(r)
+    if a4 is not None and top_sonuc:
+        for d in gunler:
+            for sym in "1X2":
+                for _p, r in ((a4.get("ms") or {}).get(d) or {}).get(sym, [])[:top_sonuc]:
+                    if not r.get("yetersiz"):
+                        ekle(r)
+    sec.sort(key=lambda r: (r["tarih"], r.get("saat") or "", r.get("lig") or ""))
+    return [(r, g10_yon(r)[0] if r.get("p") is not None else None) for r in sec]
+
+
+def pazar_konularina_gonder(secilen, iso, iso2, dry=False, kaynak="günlük liste", donem=None, etiket="Günlük10"):
+    """Listeyi pazar konularına (IY05, IYKORNER, IYMS, MS, KG) gönderir; her konu yalnızca o pazarda tahmini olan maçları alır.
+    Yalnızca tek forum grubu kuruluysa çalışır."""
     import futbol_hedef as H
     if not H.forum():
         return
     try:
-        msj = pazar_mesajlari(secilen, iso, iso2)
+        msj = pazar_mesajlari(secilen, iso, iso2, kaynak, donem)
     except Exception as e:
-        F.log(f"[Günlük10] pazar konusu mesajları hazırlanamadı: {type(e).__name__}: {e}")
+        F.log(f"[{etiket}] pazar konusu mesajları hazırlanamadı: {type(e).__name__}: {e}")
         return
     for ad, parts in msj.items():
         if H.konu(ad) is None:
@@ -905,7 +948,7 @@ def pazar_konularina_gonder(secilen, iso, iso2, dry=False):
                 print(f"----- KURU ÇALIŞMA: konu {ad} -----", flush=True)
             tg_send(parts, dry=dry, hedef=ad)
         except Exception as e:
-            F.log(f"[Günlük10] {ad} konusuna gönderilemedi: {type(e).__name__}")
+            F.log(f"[{etiket}] {ad} konusuna gönderilemedi: {type(e).__name__}")
 
 
 def cmd_gunluk10():

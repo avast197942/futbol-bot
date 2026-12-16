@@ -65,4 +65,30 @@ kontrol("KG: KG olmayan dışarıda", not var("KG", 5) and var("KG", 1) and var(
 kontrol("IYMS: combo olmayan dışarıda", not var("IYMS", 6) and var("IYMS", 1))
 m4 = R.pazar_mesajlari([(dict(mac(8), ms=None), "ÜST")], "2026-12-16", "2026-12-17")
 kontrol("MS konusu boşsa kısa bilgi", "Bugün bu pazar için uygun maç yok." in m4["MS"][0])
+
+# ---- hafta sonu / ŞL raporu: listelenen maçlar + pazar başına filtre
+def gun(x, tarih, p=0.7):
+    x = dict(x); x["tarih"] = tarih; x["p"] = p; return x
+ist_lig = next(k for k, v in R.F.REGK.items() if v["grup"] == "istenen")
+gen_lig = next(k for k, v in R.F.REGK.items() if v["grup"] != "istenen")
+g1 = [dict(gun(mac(10 + i), "2026-12-18"), lig=gen_lig) for i in range(3)]
+g1[2] = dict(g1[2], lig=ist_lig)
+g2 = [dict(gun(mac(20 + i), "2026-12-19"), lig=gen_lig) for i in range(2)]
+g2[1]["korner"] = {"yok": "veri yok"}
+ms_ek = dict(gun(mac(30), "2026-12-19"), lig=gen_lig)          # yalnızca MS sonuç analizinde listelenen maç
+ms_yok = dict(gun(mac(31), "2026-12-19"), lig=gen_lig, ms=None)
+pd = {"2026-12-18": g1, "2026-12-19": g2}
+a4 = {"ms": {"2026-12-19": {"1": [(0.5, ms_ek), (0.4, g2[0])], "X": [], "2": [(0.45, ms_yok)]}}}
+sec4 = R.rapor_pazar_maclari(pd, ["2026-12-18", "2026-12-19"], 2, 1, a4, 3)
+adlar = [r["ev"] for r, _ in sec4]
+kontrol("rapor listesi: genel ilk 2 + istenen ilk 1 + MS bloğu, tekrarsız", adlar == ["Ev10", "Ev11", "Ev12", "Ev20", "Ev21", "Ev30", "Ev31"])
+m5 = R.pazar_mesajlari(sec4, "2026-12-18", "2026-12-19", kaynak="hafta sonu raporu", donem="18 Aralık 2026 – 20 Aralık 2026 (TSİ)")
+t5 = {k: "\n".join(v) for k, v in m5.items()}
+kontrol("hafta sonu başlığı ve tarihli saat", "hafta sonu raporu" in t5["IY05"].split("\n")[0] and "1) 18.12 " in t5["IY05"])
+kontrol("hafta sonu IYKORNER: korner verisi olmayan dışarıda", "Ev21 - Dep21" not in t5["IYKORNER"] and "Ev10 - Dep10" in t5["IYKORNER"])
+kontrol("hafta sonu MS: MS dağılımı olmayan dışarıda, MS bloğu maçı içeride", "Ev31 - Dep31" not in t5["MS"] and "Ev30 - Dep30" in t5["MS"])
+giden.clear()
+json.dump({"forum": {"chat": CHAT, "konu": KONU}}, open(H.MAP, "w"))
+R.pazar_konularina_gonder(sec4, "2026-12-18", "2026-12-19", kaynak="Şampiyonlar Ligi raporu", donem="x", etiket="UCL")
+kontrol("rapor dağıtımı 5 pazar konusuna", [h for h, _, _ in giden] == ["IY05", "IYKORNER", "IYMS", "MS", "KG"])
 print("\nSONUÇ:", "TÜMÜ GEÇTİ" if not hata else f"{len(hata)} HATA")
