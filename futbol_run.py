@@ -835,21 +835,38 @@ def pazar_satirlari(ad, r, yon, py):
     return []
 
 
+def pazar_tahmini_var(ad, r):
+    """Bu maç için ilgili pazarda tahmin üretilmiş mi? Yalnızca mevcut hesaplanmış alanlara bakar; hesap değiştirmez.
+    IY05: İY 0,5 olasılığı var ve veri yeterli; IYKORNER: korner verisi var VE İY korner önerisi var ('pas (net sinyal yok)' değil);
+    IYMS: İY/MS kombinasyonu hesaplanmış; MS: MS 1/X/2 dağılımı var; KG: KG olasılığı var."""
+    if ad == "IY05":
+        return r.get("p") is not None and not r.get("yetersiz")
+    if ad == "IYKORNER":
+        k = r.get("korner")
+        return bool(k) and not k.get("yok") and bool(k.get("oneri_iy"))
+    if ad == "IYMS":
+        return bool(r.get("combo"))
+    if ad == "MS":
+        return bool(r.get("ms"))
+    if ad == "KG":
+        return bool(F.kg_oneri(r.get("kg"))[0])
+    return False
+
+
 def pazar_mesajlari(secilen, iso, iso2):
-    """secilen = [(analyze_match çıktısı, yön)] -> {konu: [mesaj, ...]}. İY kornerde verisi olan maç yoksa kısa bilgi yazılır."""
+    """secilen = [(analyze_match çıktısı, yön)] -> {konu: [mesaj, ...]}. Her konu yalnızca o pazarda tahmini olan maçları alır;
+    konu boş kalırsa kısa bilgi yazılır."""
     out = {}
     donem = f"{gun_etiket(iso)} {G10_SAAT} TSİ → {gun_etiket(iso2)} {G10_BITIS} TSİ"
     for ad, bas in PAZAR_BASLIK.items():
-        satirlar = [(r, yon) for r, yon in secilen]
-        if ad == "IYKORNER":
-            satirlar = [(r, yon) for r, yon in satirlar if r.get("korner") and not r["korner"].get("yok")]
+        satirlar = [(r, yon) for r, yon in secilen if pazar_tahmini_var(ad, r)]
         bas_ = f"{bas} — günlük liste — {donem}"
         if not satirlar:
-            out[ad] = [bas_ + "\nBugün bu pazar için uygun (verisi yeterli) maç yok.\n\n" + F.NOT]
+            out[ad] = [bas_ + "\nBugün bu pazar için uygun maç yok.\n\n" + F.NOT]
             continue
         blok = []
         for i, (r, yon) in enumerate(satirlar, 1):
-            _, py = g10_yon(r)
+            py = g10_yon(r)[1] if r.get("p") is not None else None
             L = F.REGK[r["lig"]]
             blok.append("\n".join([f"{i}) {_pazar_zaman(r)} {mac_adi(r)}", f"    {L['ulke']} {L['ad']}"] + pazar_satirlari(ad, r, yon, py)))
         parts, cur = [bas_], ""

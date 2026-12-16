@@ -36,7 +36,7 @@ kontrol("IYMS: combo", "1/1" in t["IYMS"] and "en olası 1/1" in t["IYMS"])
 kontrol("MS: 1/X/2 + gol", "MS 1/X/2" in t["MS"] and "MS gol" in t["MS"] and "KG (" not in t["MS"])
 kontrol("KG: KG", "KG (karşılıklı gol)" in t["KG"] and "MS 1/X/2" not in t["KG"])
 m2 = R.pazar_mesajlari([(mac(3, kor=False), "ÜST")], "2026-12-16", "2026-12-17")
-kontrol("korner yoksa kısa bilgi", "uygun" in m2["IYKORNER"][0])
+kontrol("korner yoksa kısa bilgi", "Bugün bu pazar için uygun maç yok." in m2["IYKORNER"][0])
 
 giden = []
 R.tg_send = lambda parts, dry, hedef="GUNLUK": giden.append((hedef, H.konu(hedef), dry)) or True
@@ -45,4 +45,24 @@ kontrol("gönderim hedefleri ve konu kimlikleri", [(h, k) for h, k, _ in giden] 
 json.dump({}, open(H.MAP, "w")); giden.clear()
 R.pazar_konularina_gonder(sec, "2026-12-16", "2026-12-17")
 kontrol("forum yoksa gönderim yok", not giden)
+
+# ---- pazar başına alt küme: yalnızca o pazarda tahmini olan maçlar
+a = mac(1)                                   # her pazarda tahmin var
+b = mac(2, kor=False)                        # korner verisi yok
+c = mac(3); c["korner"]["oneri_iy"] = None   # korner verisi var ama İY korner önerisi pas
+d = mac(4); d["ms"] = None                   # MS 1/X/2 yok
+e = mac(5); e["kg"] = None                   # KG yok
+f = mac(6); f["combo"] = []                  # İY/MS yok
+g = mac(7); g["p"] = None                    # İY 0,5 yok
+sec3 = [(x, "ÜST") for x in (a, b, c, d, e, f, g)]
+t3 = {k: "\n".join(v) for k, v in R.pazar_mesajlari(sec3, "2026-12-16", "2026-12-17").items()}
+def var(k, i):
+    return f"Ev{i} - Dep{i}" in t3[k]
+kontrol("IY05: p olmayan maç dışarıda, diğerleri içeride", not var("IY05", 7) and all(var("IY05", i) for i in (1, 2, 3, 4, 5, 6)))
+kontrol("IYKORNER: korner verisi yok veya İY önerisi pas olan dışarıda", var("IYKORNER", 1) and not var("IYKORNER", 2) and not var("IYKORNER", 3))
+kontrol("MS: MS dağılımı olmayan dışarıda", not var("MS", 4) and var("MS", 1) and var("MS", 5))
+kontrol("KG: KG olmayan dışarıda", not var("KG", 5) and var("KG", 1) and var("KG", 4))
+kontrol("IYMS: combo olmayan dışarıda", not var("IYMS", 6) and var("IYMS", 1))
+m4 = R.pazar_mesajlari([(dict(mac(8), ms=None), "ÜST")], "2026-12-16", "2026-12-17")
+kontrol("MS konusu boşsa kısa bilgi", "Bugün bu pazar için uygun maç yok." in m4["MS"][0])
 print("\nSONUÇ:", "TÜMÜ GEÇTİ" if not hata else f"{len(hata)} HATA")
