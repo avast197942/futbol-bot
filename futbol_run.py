@@ -3,7 +3,7 @@ Kullanım:  futbol_run.py ucl [--tarih YYYY-MM-DD]   (UEFA Şampiyonlar Ligi gü
            futbol_run.py ornek   (TEK örnek gönderim: hafta sonu raporu + en yakın ŞL günü; = herhangi bir komut + --send-sample)
            futbol_run.py rapor [--tarih 2026-11-20] [--top 10] [--llm 0|1] [--dry-run] [--no-telegram]
            futbol_run.py sonuc [--tur hafta|ucl|auto] [--yeniden] [--dry-run]   (biten maçların tahminlerini gerçek skorlarla karşılaştırır: tuttu/tutmadı + istatistik -> kanal)
-           futbol_run.py gunluk10 [--tarih YYYY-MM-DD] [--yeniden] [--dry-run]   (her gün: 19:00 → ertesi gün 06:00 TSİ maçlarından 10-20 tavsiye: İY 0,5 ÜST/ALT + İY/MS + son 20 maç)
+           futbol_run.py gunluk10 [--tarih YYYY-MM-DD] [--yeniden] [--dry-run]   (her gün: o gün 24:00 TSİ'ye kadar başlamamış maçlardan Pzt–Per en çok 20, Cum–Paz en çok 30 tavsiye: İY 0,5 ÜST/ALT + İY/MS + son 20 maç)
            futbol_run.py deneme --tarih <geçmiş Cuma>   (geçmiş hafta sonuyla sonuç kontrolü denemesi; kanala gitmez)
            futbol_run.py veri            (yalnızca önbellek/geçmiş güncelle)
            futbol_run.py derin [--lig KOR2,GER3] [--max 2500] [--sure 1500]   (eksik geçmiş için FotMob, kademeli)
@@ -729,7 +729,7 @@ def cmd_ucl(hedef=None):
     return 0
 
 
-# ----------------------------------------------------------------------------- GÜNLÜK 10 (her gün; 19:00 TSİ ve sonrası maçlar)
+# ----------------------------------------------------------------------------- GÜNLÜK LİSTE (her gün; o gün 24:00 TSİ’ye kadar başlamamış maçlar)
 G10_TIER = {"ENG1": 1, "GER1": 1, "FRA1": 1, "BEL1": 1, "NED1": 1, "ESP1": 1, "ITA1": 1, "UKR1": 1, "BRA1": 1, "ARG1": 1,
             "ENG2": 2, "GER2": 2, "FRA2": 2, "BEL2": 2, "NED2": 2, "ESP2": 2, "ITA2": 2, "UKR2": 2, "BRA2": 2, "ARG2": 2}
 # KA-19 (21.11.2026, Mehmet): Polonya, İsviçre, Norveç, İskoçya 1. ligleri + İngiltere'nin tüm ligleri (Championship/League One/League Two/National League
@@ -740,18 +740,43 @@ G10_ULKE = {"İngiltere", "Almanya", "Fransa", "Belçika", "Hollanda", "İspanya
             "Polonya", "İsviçre", "Norveç", "İskoçya", "Avustralya"}
 G10_LIG_METNI = ("İngiltere (tüm ligler), Almanya, Fransa, Belçika, Hollanda, İspanya, İtalya, Ukrayna, Brezilya, Arjantin, Polonya, İsviçre, Norveç, İskoçya"
                  " ve hafta sonu Avustralya A-League")
-G10_SAAT = "19:00"      # pencere başı: o gün 19:00 TSİ
-G10_BITIS = "06:00"     # pencere sonu: ertesi gün 06:00 TSİ (Güney Amerika gece maçları)
-G10_MIN = 10            # hedef alt sınır (1. lig yetmezse 2. ligle tamamlanır)
-G10_N = 20              # üst sınır
+# FB-7 (17.12.2026, Mehmet): günlük liste o günün 24:00 TSİ'ye kadar olan başlamamış maçlarına bakar (ertesi güne taşmaz);
+# Pzt–Per en çok 20, Cuma/Cumartesi/Pazar en çok 30 maç.
+G10_SAAT = "00:00"      # pencere başı: o gün 00:00 TSİ (başlamış maçlar durum filtresiyle dışarıda kalır)
+G10_BITIS = "24:00"     # pencere sonu: o gün 24:00 TSİ
+G10_MIN = 10            # eski alt sınır (artık kullanılmıyor; 2. lig günlük sınıra kadar tamamlar)
+G10_N = 20              # Pzt–Per üst sınır
+G10_N_HS = 30           # Cuma, Cumartesi, Pazar üst sınır
 
 
 def g10_pencere(d):
-    """KA-19: hafta içi 19:00 -> ertesi gün 06:00 (değişmedi). Cumartesi/Pazar günü pencere 15:30'da başlar; ertesi gün Cumartesi/Pazar ise
-    pencere ertesi gün 13:00'e uzar (Avustralya A-League sabah maçları TSİ ~07:00-12:00)."""
-    bas = "15:30" if d.weekday() in (5, 6) else "19:00"
-    bit = "13:00" if (d + timedelta(days=1)).weekday() in (5, 6) else "06:00"
-    return bas, bit
+    """FB-7: her gün 00:00 -> aynı gün 24:00 TSİ."""
+    return "00:00", "24:00"
+
+
+def g10_limit(d):
+    """Günlük maç sınırı: Pazartesi–Perşembe 20, Cuma–Pazar 30."""
+    return G10_N_HS if d.weekday() in (4, 5, 6) else G10_N
+
+
+def g10_pencerede(m, iso):
+    """Maç o takvim gününde mi (TSİ)? Ertesi gün 00:00 ve sonrası dışarıda."""
+    return m.get("tarih") == iso
+
+
+def g10_secim(ok, limit, sinyal):
+    """1. lig önce (sinyal sırasıyla, en çok limit); 1. lig limite yetmezse 2. lig sinyal sırasıyla limite kadar tamamlar.
+    KA-19 garantisi: Polonya Ekstraklasa en güçlü 2, Avustralya A-League en çok 3 maç listede yer alır. Sıralama (sinyal) değişmez."""
+    t1 = sorted([r for r in ok if G10_TIER[r["lig"]] == 1], key=sinyal)
+    t2 = sorted([r for r in ok if G10_TIER[r["lig"]] == 2], key=sinyal)
+    sec = t1[:limit]
+    if len(sec) < limit:
+        sec += t2[:limit - len(sec)]
+    garanti = sorted([r for r in ok if r["lig"] == "POL1"], key=sinyal)[:2] + sorted([r for r in ok if r["lig"] == "AUS1"], key=sinyal)[:3]
+    garanti = [r for r in garanti if all(r is not x for x in sec)]
+    if garanti:
+        sec = sec[:max(0, limit - len(garanti))] + garanti
+    return sorted(sec, key=lambda r: (r["tarih"], r["saat"], r["lig"]))
 
 
 def msu_satir(r):
@@ -882,7 +907,7 @@ def pazar_mesajlari(secilen, iso, iso2, kaynak="günlük liste", donem=None):
     out = {}
     tarihli = donem is not None          # birden çok günü kapsayan rapor: saatin yanına tarih
     if donem is None:
-        donem = f"{gun_etiket(iso)} {G10_SAAT} TSİ → {gun_etiket(iso2)} {G10_BITIS} TSİ"
+        donem = f"{gun_etiket(iso)} {G10_BITIS} TSİ'ye kadar"
     for ad, bas in PAZAR_BASLIK.items():
         satirlar = [(r, yon) for r, yon in secilen if pazar_tahmini_var(ad, r)]
         bas_ = f"{bas} — {kaynak} — {donem}"
@@ -963,8 +988,8 @@ def pazar_konularina_gonder(secilen, iso, iso2, dry=False, kaynak="günlük list
 
 
 def cmd_gunluk10():
-    """Günlük liste (10-20 maç): o gün 19:00 TSİ'den ertesi gün 06:00 TSİ'ye kadar başlayan maçlardan (İngiltere, Almanya, Fransa, Belçika, Hollanda, İspanya, İtalya, Ukrayna, Brezilya, Arjantin; 1. lig öncelikli, 10'a ulaşmak için 2. lig)
-    en güçlü istatistik sinyaline sahip en çok 20 maç: İY 0,5 ÜST/ALT beklentisi, İY/MS beklentisi, son 20 maç, kısa gerekçe. Kanala günde bir kez.
+    """Günlük liste (Pzt–Per en çok 20, Cum–Paz en çok 30 maç): o gün 24:00 TSİ'ye kadar başlayan başlamamış maçlardan (İngiltere, Almanya, Fransa, Belçika, Hollanda, İspanya, İtalya, Ukrayna, Brezilya, Arjantin; 1. lig öncelikli, sınıra ulaşmak için 2. lig)
+    en güçlü istatistik sinyaline sahip maçlar: İY İY 0,5 ÜST/ALT beklentisi, İY/MS beklentisi, son 20 maç, kısa gerekçe. Kanala günde bir kez.
     Seçenekler: --tarih YYYY-MM-DD  --yeniden  --dry-run  --no-telegram"""
     t0 = time.time()
     d = F.parse_d(arg("--tarih")) if arg("--tarih") else F.now().date()
@@ -973,12 +998,13 @@ def cmd_gunluk10():
     bid = "G" + iso
     global G10_SAAT, G10_BITIS
     G10_SAAT, G10_BITIS = g10_pencere(d)
+    limit = g10_limit(d)
     if not dry and not off and "--yeniden" not in sys.argv:
         b = S.yukle()["batches"].get(bid)
         if b and b.get("gonderildi"):
             F.log(f"[Günlük10] {iso} listesi zaten gönderilmiş; tekrar gönderilmedi (--yeniden ile zorlanır)")
             return 0
-    F.log(f"[Günlük10] hedef gün (TSİ): {iso}, {G10_SAAT} ve sonrası")
+    F.log(f"[Günlük10] hedef gün (TSİ): {iso}, {G10_BITIS}'ye kadar; sınır {limit} maç")
     try:
         F.ls_crawl(days_back=30)
     except Exception as e:
@@ -999,7 +1025,7 @@ def cmd_gunluk10():
                 m["ev"] = F.s20_resolve(m["ev"]) or m["ev"]; m["dep"] = F.s20_resolve(m["dep"]) or m["dep"]
         kaynak_not = "Fikstür Livescore yerine ESPN'den alındı (Livescore erişilemedi); ESPN'de olmayan lig (Ukrayna) bu çalışmada kapsam dışı."
     def pencerede(m):
-        return (m["tarih"] == iso and m["saat"] >= G10_SAAT) or (m["tarih"] == iso2 and m["saat"] < G10_BITIS)
+        return g10_pencerede(m, iso)
     tum = [m for m in fx if m["lig"] in G10_TIER and m["durum"] in ("NS", "")]
     _g, _tm = set(), []
     for m in tum:  # aynı maç iki kez gelirse tekilleştir
@@ -1008,7 +1034,7 @@ def cmd_gunluk10():
             _g.add(k_); _tm.append(m)
     tum = _tm
     cand = [m for m in tum if pencerede(m)]
-    F.log(f"[Günlük10] 10 ülkenin 1./2. liglerinde {len(tum)} başlamamış maç ({iso}–{iso2}), pencerede ({iso} {G10_SAAT} – {iso2} {G10_BITIS}) {len(cand)} maç" + (f"; alınamayan gün: {err}" if err else ""))
+    F.log(f"[Günlük10] 10 ülkenin 1./2. liglerinde {len(tum)} başlamamış maç ({iso}–{iso2}), pencerede ({iso} {G10_BITIS} TSİ'ye kadar) {len(cand)} maç" + (f"; alınamayan gün: {err}" if err else ""))
     if not cand:
         F.log("[Günlük10] uygun maç yok; rapor üretilmedi, mesaj gönderilmedi.")
         return 0
@@ -1025,18 +1051,9 @@ def cmd_gunluk10():
     def sinyal(r):
         y, py = g10_yon(r)
         return (-py, -min(r["n_ev"], r["n_dep"]))
-    t1 = sorted([r for r in ok if G10_TIER[r["lig"]] == 1], key=sinyal)
-    t2 = sorted([r for r in ok if G10_TIER[r["lig"]] == 2], key=sinyal)
-    sec = t1[:G10_N]
-    if len(sec) < G10_MIN:
-        sec += t2[:G10_MIN - len(sec)]
     # KA-19: Mehmet'in özellikle istediği ligler listede mutlaka yer alır: Polonya Ekstraklasa (en güçlü 2 maç) ve
-    # Avustralya A-League (pencerede olanlar, en çok 3). Yer açmak için en zayıf sinyalli seçimler çıkarılır; toplam en çok G10_N.
-    garanti = sorted([r for r in ok if r["lig"] == "POL1"], key=sinyal)[:2] + sorted([r for r in ok if r["lig"] == "AUS1"], key=sinyal)[:3]
-    garanti = [r for r in garanti if all(r is not x for x in sec)]
-    if garanti:
-        sec = sec[:max(0, G10_N - len(garanti))] + garanti
-    sec = sorted(sec, key=lambda r: (r["tarih"], r["saat"], r["lig"]))
+    # Avustralya A-League (pencerede olanlar, en çok 3). Yer açmak için en zayıf sinyalli seçimler çıkarılır; toplam en çok limit.
+    sec = g10_secim(ok, limit, sinyal)
     secilen = [(r, g10_yon(r)[0]) for r in sec]
     F.log(f"[Günlük10] analiz {len(res)}, sıralanabilir {len(ok) + len(hs)}, veri yetersiz {len(yet)}, hafta sonu listesiyle tekrar etmemek için çıkarılan {len(hs)}, seçilen {len(sec)} ({sum(1 for r in sec if G10_TIER[r['lig']] == 1)} birinci lig, {sum(1 for r in sec if G10_TIER[r['lig']] == 2)} ikinci lig)")
     if not sec:
@@ -1056,10 +1073,10 @@ def cmd_gunluk10():
     ulk = {}
     for r in sec:
         ulk[F.REGK[r["lig"]]["ulke"]] = ulk.get(F.REGK[r["lig"]]["ulke"], 0) + 1
-    bas = (f"{ornek}⚽ Günlük {len(sec)} maç — {gun_etiket(iso)} {G10_SAAT} TSİ → {gun_etiket(iso2)} {G10_BITIS} TSİ\n"
-           f"Ligler: {G10_LIG_METNI}; 1. lig öncelikli (hedef {G10_MIN}–{G10_N} maç; 1. lig {G10_MIN}'a yetmezse 2. lig eklenir). "
+    bas = (f"{ornek}⚽ Günlük {len(sec)} maç — {gun_etiket(iso)} {G10_BITIS} TSİ'ye kadar\n"
+           f"Ligler: {G10_LIG_METNI}; 1. lig öncelikli (hedef en çok {limit} maç; 1. lig {limit}'a yetmezse 2. lig eklenir). "
            f"Pencerede {len(cand)} maç var; veri yeterli {len(ok) + len(hs)}, seçilen {len(sec)} ({n1} birinci lig, {n2_} ikinci lig; en güçlü istatistik sinyali). "
-           + (f"{len(sec)} < {G10_MIN}: uygun maç bu kadar. " if len(sec) < G10_MIN else "")
+           + (f"{len(sec)} < {limit}: uygun maç bu kadar. " if len(sec) < limit else "")
            + "Ülkeler: " + ", ".join(f"{u} {c}" for u, c in sorted(ulk.items(), key=lambda x: -x[1])) + "."
            + (f"\nHafta sonu raporunda zaten verilen {len(hs)} maç tekrar edilmedi." if hs else "")
            + (f"\n{kaynak_not}" if kaynak_not else "")
@@ -1078,7 +1095,7 @@ def cmd_gunluk10():
     if cur:
         parts.append(cur)
     parts.append("Sonuçlar (tuttu/tutmadı) ve isabet istatistiği, son maç bittikten sonra ertesi sabah 10:45'te aynı kanala gelir. Yüzdeler lig ortalamasına çekilmiş ve geriye dönük testle kalibre edilmiş istatistiksel olasılıktır; son 20 maç %10 ağırlıkla katılır; güven: Yüksek/Orta/Düşük = sinyal gücü + veri miktarı. " + KD.NOT_KADRO + " " + F.NOT)
-    md = [f"# Günlük {len(sec)} maç — {gun_etiket(iso)} {G10_SAAT} → {gun_etiket(iso2)} {G10_BITIS} (TSİ)", "", parts[0], ""]
+    md = [f"# Günlük {len(sec)} maç — {gun_etiket(iso)} {G10_BITIS} TSİ'ye kadar", "", parts[0], ""]
     md.append("## Seçilen maçlar")
     md.append("| # | Saat | Lig | Maç | İY 0,5 beklentisi | Güven | MS sonucu 1/X/2 (öneri) | MS gol Üst 0.5/1.5/2.5/3.5 (öneri) · KG | Korner (İY / MS toplam) | Son 20 maç İY 0,5 Üst: Ev / Dep / Ort. | Kadro (rapor saatinde) | Gerekçe |")
     md.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
@@ -1093,14 +1110,14 @@ def cmd_gunluk10():
         md.append("Sıralanmayan (veri yetersiz): " + "; ".join(f"{r['saat']} {mac_adi(r)}: {r.get('neden', 'veri yetersiz')}" for r in yet))
     md.append("")
     md.append("## Yöntem")
-    md.append(f"- Adaylar: bugün {G10_SAAT}'dan ertesi gün {G10_BITIS}'ya kadar (TSİ) başlayan, henüz başlamamış maçlar (10 ülkenin 1. ve 2. ligi; Brezilya/Arjantin gece maçları dahil). Seçim: veri yeterli maçlar arasında İY 0,5 beklentisinin (ÜST için p, ALT için 1−p) en güçlü olduğu en çok {G10_N} maç; 1. lig önce, {G10_MIN}'a ulaşmak için gerekirse 2. lig.")
+    md.append(f"- Adaylar: bugün {G10_BITIS} TSİ'ye kadar başlayan, henüz başlamamış maçlar (seçili ülkelerin 1. ve 2. ligi). Seçim: veri yeterli maçlar arasında İY 0,5 beklentisinin (ÜST için p, ALT için 1−p) en güçlü olduğu en çok {limit} maç (Pazartesi–Perşembe 20, Cuma–Pazar 30); 1. lig önce, {limit}'a ulaşmak için gerekirse 2. lig.")
     md.append("- Maç sonu sonucu (1/X/2): hafta sonu raporundaki aynı dağılım (ev sahibinin evdeki + deplasman takımının deplasmandaki geçmiş sonuç oranları, lige çekilmiş, kalibre); öneri = en yüksek olasılıklı sonuç. İY sonucu ve İY/MS tahmini 25.11.2026'dan itibaren verilmiyor (Mehmet'in isteği).")
     md.append("- " + KOR_NOT)
     md.append("- Olasılık: hafta sonu raporuyla aynı model (5 sezon, ev/deplasman ayrı, lige çekilmiş) + son 20 maç %10 ağırlık. ÜST/ALT: p ≥ %50 ise ÜST. İY 0,5 Üst oranı lig genelinde ~%70 olduğundan ALT beklentisi nadir çıkar.")
     md.append("- Hafta sonu raporunda (genel ilk 10) zaten verilen maçlar bu listeden çıkarılır, tekrar yok; hafta sonu ve ŞL raporları değişmeden devam eder.")
     md.append("- " + KAL_NOT)
     md.append("- " + KD.NOT_KADRO + " Kadro düzeltmesi seçimden önce uygulanır.")
-    md.append("- Veri yoksa 'veri yok' yazılır; 10'dan az uygun maç varsa olan kadarı verilir. " + F.NOT)
+    md.append(f"- Veri yoksa 'veri yok' yazılır; {limit} maçtan az uygun maç varsa olan kadarı verilir. " + F.NOT)
     mdt = "\n".join(md)
     os.makedirs(F.RAPOR, exist_ok=True)
     pth = os.path.join(F.RAPOR, f"gunluk10_{iso}.md")
