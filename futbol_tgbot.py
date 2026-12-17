@@ -470,26 +470,26 @@ class Bot:
         self.tok, self.dry, self.me, self.yetkili = token, dry, {}, (0, set())
 
     def api(self, method, timeout=30, **p):
+        """Telegram API çağrısı. Ağ hataları / 429 (retry_after) / 5xx yeniden denenir; sendMessage sohbet başına hız sınırına uyar."""
         if self.dry:
             return {"ok": True, "result": {}}
+        import futbol_hedef as H
         body = urllib.parse.urlencode({k: v for k, v in p.items() if v is not None}).encode()
-        try:
-            r = urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{self.tok}/{method}", data=body), timeout=timeout)
-            return json.loads(r.read().decode())
-        except urllib.error.HTTPError as e:
-            try:
-                return json.loads(e.read().decode())
-            except Exception:
-                return {"ok": False, "error_code": e.code}
-        except Exception as e:
-            return {"ok": False, "error_code": 0, "description": type(e).__name__}
+        gonderim = method in ("sendMessage", "sendPhoto", "sendDocument")
+        return H.tg_istek(f"https://api.telegram.org/bot{self.tok}/{method}", body, timeout=timeout,
+                          chat=p.get("chat_id"), hiz=gonderim, log=log)
 
     def indir(self, file_id):
+        import futbol_hedef as H
         r = self.api("getFile", file_id=file_id)
+        for i in range(2):                     # getFile geçici ağ hatasıyla başarısızsa (api kendi denemelerini yaptıktan sonra) iki kez daha
+            if r.get("ok") or r.get("error_code"):
+                break
+            time.sleep(H.TG_AG_BEKLE[i]); r = self.api("getFile", file_id=file_id)
         if not r.get("ok"):
-            raise RuntimeError("dosya alınamadı")
+            raise RuntimeError("dosya alınamadı" + (f" ({r.get('_istisna')})" if r.get("_istisna") else ""))
         yol = r["result"]["file_path"]
-        veri = urllib.request.urlopen(f"https://api.telegram.org/file/bot{self.tok}/{yol}", timeout=60).read()
+        veri = H.tg_indir(f"https://api.telegram.org/file/bot{self.tok}/{yol}", timeout=60, log=log)   # ağ hatasında yeniden dener
         low = yol.lower()
         return veri, "image/png" if low.endswith(".png") else "image/webp" if low.endswith(".webp") else "image/jpeg"
 

@@ -15,7 +15,7 @@ Hedefler (tek forum grubundaki konular; eski ayrı kanal/grup kurulumu geriye uy
 Sohbet kimliği şu sırayla bulunur: ortam değişkeni FUTBOL_CHAT_<AD> -> state/chat_haritasi.json (bot sohbete eklenince başlığa göre
 kendiliğinden doldurulur) -> eski FUTBOL_TELEGRAM_CHAT_ID (geri dönüş; davranış değişmez). Belirtilmemiş hedefe gönderim yapılmaz.
 """
-import json, os, re, urllib.parse, urllib.request
+import json, os, re, time, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.environ.get("FUTBOL_HOME") or HERE
@@ -183,17 +183,9 @@ def kayit(chat_obj):
 
 
 def _api(tok, yontem, **kw):
-    try:
-        r = urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/{yontem}",
-                                   data=urllib.parse.urlencode(kw).encode()), timeout=30)
-        return json.loads(r.read().decode())
-    except urllib.error.HTTPError as e:
-        try:
-            return json.loads(e.read().decode())
-        except Exception:
-            return {"ok": False, "error_code": e.code, "description": ""}
-    except Exception as e:
-        return {"ok": False, "description": type(e).__name__}
+    gonderim = yontem in ("sendMessage", "sendPhoto", "sendDocument")
+    return tg_istek(f"https://api.telegram.org/bot{tok}/{yontem}", urllib.parse.urlencode(kw).encode(), timeout=30,
+                    chat=kw.get("chat_id"), hiz=gonderim)
 
 
 def uyari_kur(tok, ad, chat_id, log=print):
@@ -385,3 +377,193 @@ def forum_kur(tok, chat_id, log=print):
     if ok:
         log(f"forum hazır: sohbet {chat_id}; konular " + ", ".join(f"{a}={t}" for a, t in f["konu"].items()))
     return ok
+
+
+# ------------------------------------------------------------------ Telegram gönderim hızı ve yeniden deneme (FB-6)
+# Telegram bir grup/süpergrupta dakikada en çok ~20 mesaja izin verir; forum konularının hepsi aynı grupta olduğundan sınır grup başınadır.
+# Süreçler arası ortak: son gönderim zamanları state/tg_hiz_<chat>.json dosyasında tutulur (sohbet kimliği yalnızca dosya adında, depoya girmez).
+TG_GRUP_DAKIKA = 18          # grup/süpergrup: 60 sn içinde en çok bu kadar mesaj (20 sınırının altında pay)
+TG_GRUP_ARALIK = 3.2         # grup: aynı gruba ardışık iki mesaj arasında en az sn
+TG_OZEL_ARALIK = 1.05        # özel sohbet: saniyede en çok 1 mesaj
+TG_429_TAVAN = 90            # 429 beklemesi en çok sn
+TG_AG_BEKLE = (2, 5, 10)     # geçici ağ hatası / 5xx sonrası bekleme
+
+
+def _tg_grup_mu(chat):
+    try:
+        return int(str(chat)) < 0
+    except Exception:
+        return str(chat).startswith("-")
+
+
+class _TgKilit:
+    """Süreçler arası dosya kilidi (Windows: msvcrt, diğer: fcntl). Kilit alınamazsa kilitsiz devam eder."""
+    def __init__(self, yol):
+        self.yol, self.f = yol, None
+
+    def __enter__(self):
+        try:
+            self.f = open(self.yol, "a+b")
+            if os.name == "nt":
+                import msvcrt
+                for _ in range(1200):
+                    try:
+                        self.f.seek(0); msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1); break
+                    except OSError:
+                        time.sleep(0.1)
+            else:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
+        except Exception:
+            pass
+        return self
+
+    def __exit__(self, *a):
+        if self.f is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0); msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+        except Exception:
+            pass
+        try:
+            self.f.close()
+        except Exception:
+            pass
+
+
+def _tg_hiz_yolu(chat):
+    d = os.path.join(HOME, "state")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, "tg_hiz_" + re.sub(r"[^0-9A-Za-z_-]", "_", str(chat)) + ".json")
+
+
+def tg_hiz_bekle(chat, simdi=None):
+    """Aynı sohbete (grup ise tüm konularına) gönderim Telegram sınırını aşmayacak şekilde gerekirse bekler; ilk mesaj beklemez.
+    Gönderim zamanını kaydeder. Döndürür: beklenen saniye."""
+    if chat in (None, ""):
+        return 0.0
+    grup = _tg_grup_mu(chat)
+    try:
+        yol = _tg_hiz_yolu(chat)
+    except Exception:
+        return 0.0
+    with _TgKilit(yol):
+        try:
+            ts = [float(x) for x in json.load(open(yol, encoding="utf-8"))]
+        except Exception:
+            ts = []
+        t = time.time()
+        ts = sorted(x for x in ts if t - x < 120)
+        bekle = 0.0
+        if ts:
+            bekle = max(0.0, (TG_GRUP_ARALIK if grup else TG_OZEL_ARALIK) - (t - ts[-1]))
+        if grup:
+            son60 = [x for x in ts if t + bekle - x < 60]
+            if len(son60) >= TG_GRUP_DAKIKA:
+                bekle = max(bekle, son60[-TG_GRUP_DAKIKA] + 60.05 - t)
+        if bekle > 0:
+            time.sleep(bekle)
+        ts.append(time.time())
+        try:
+            tmp = yol + ".tmp"
+            json.dump(ts[-60:], open(tmp, "w", encoding="utf-8"))
+            os.replace(tmp, yol)
+        except Exception:
+            pass
+    return bekle
+
+
+def tg_429_bekle(govde, aciklama=""):
+    """429 yanıtındaki retry_after (JSON parameters ya da 'retry after N' metni) + 1 sn, en çok TG_429_TAVAN."""
+    ra = None
+    try:
+        ra = (govde.get("parameters") or {}).get("retry_after")
+    except Exception:
+        ra = None
+    if ra is None:
+        m = re.search(r"retry after (\d+)", str(aciklama or "") + " " + str((govde or {}).get("description", "") if isinstance(govde, dict) else ""))
+        ra = m.group(1) if m else 5
+    try:
+        ra = float(ra)
+    except Exception:
+        ra = 5.0
+    return min(ra + 1, TG_429_TAVAN)
+
+
+def tg_istek(url, data=None, timeout=30, chat=None, hiz=False, log=None, deneme_429=5, deneme_ag=4, headers=None):
+    """Telegram Bot API JSON çağrısı; yanıt sözlüğü döner (son hata da sözlük olarak: ok=False).
+    hiz=True: göndermeden önce sohbet başına hız sınırı beklenir. 429: retry_after+1 beklenip yeniden denenir (en çok deneme_429 kez).
+    Geçici ağ hatası (URLError, bağlantı sıfırlama, zaman aşımı, OSError) ve 5xx: 2, 5, 10 sn bekleyip yeniden denenir."""
+    import urllib.error
+    n429, nag = 0, 0
+    while True:
+        if hiz:
+            tg_hiz_bekle(chat)
+        try:
+            req = urllib.request.Request(url, data=data, headers=headers or {})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            try:
+                g = json.loads(e.read().decode())
+                if not isinstance(g, dict):
+                    g = {"ok": False, "error_code": e.code}
+            except Exception:
+                g = {"ok": False, "error_code": e.code, "description": ""}
+            kod = g.get("error_code") or e.code
+            if kod == 429 and n429 < deneme_429:
+                n429 += 1
+                b = tg_429_bekle(g)
+                if log:
+                    log(f"telegram 429 ({str(g.get('description') or '')[:60]}); {b:.0f} sn beklenip yeniden denenecek ({n429}/{deneme_429})")
+                time.sleep(b)
+                continue
+            if isinstance(kod, int) and kod >= 500 and nag < deneme_ag - 1:
+                b = TG_AG_BEKLE[min(nag, len(TG_AG_BEKLE) - 1)]; nag += 1
+                if log:
+                    log(f"telegram HTTP {kod}; {b} sn sonra yeniden denenecek")
+                time.sleep(b)
+                continue
+            g.setdefault("error_code", e.code)
+            return g
+        except Exception as e:
+            if isinstance(e, (urllib.error.URLError, OSError, TimeoutError, ConnectionError)) and nag < deneme_ag - 1:
+                b = TG_AG_BEKLE[min(nag, len(TG_AG_BEKLE) - 1)]; nag += 1
+                if log:
+                    log(f"telegram ağ hatası {type(e).__name__}; {b} sn sonra yeniden denenecek ({nag}/{deneme_ag - 1})")
+                time.sleep(b)
+                continue
+            return {"ok": False, "error_code": 0, "description": type(e).__name__ + ": " + str(e)[:120], "_istisna": type(e).__name__}
+
+
+def tg_indir(url, timeout=60, log=None, deneme=4):
+    """Telegram dosyasını indirir (bayt). Geçici ağ hatalarında ve 429/5xx'te yeniden dener; son denemede hatayı yükseltir."""
+    import urllib.error
+    son = None
+    for i in range(deneme):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            son = e
+            if not (e.code == 429 or e.code >= 500):
+                raise
+            b = TG_AG_BEKLE[min(i, len(TG_AG_BEKLE) - 1)]
+            if e.code == 429:
+                try:
+                    b = tg_429_bekle(json.loads(e.read().decode()))
+                except Exception:
+                    pass
+        except Exception as e:
+            son = e
+            b = TG_AG_BEKLE[min(i, len(TG_AG_BEKLE) - 1)]
+        if i < deneme - 1:
+            if log:
+                log(f"telegram dosya indirme hatası {type(son).__name__}; {b:.0f} sn sonra yeniden denenecek ({i + 1}/{deneme - 1})")
+            time.sleep(b)
+    raise son

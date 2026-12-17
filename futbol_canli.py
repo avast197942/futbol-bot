@@ -479,20 +479,11 @@ def tg_gonder(metin, dry):
     if not tok or not chat:
         log("FUTBOL_TELEGRAM_BOT_TOKEN veya FUTBOL_TELEGRAM_CHAT_ID yok; gönderilmedi"); return False
     body = urllib.parse.urlencode(H.ekle_konu({"chat_id": chat, "text": metin[:4000], "disable_web_page_preview": "true"}, "CANLI", chat)).encode()
-    for deneme in range(3):
-        try:
-            r = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=body), timeout=30).read().decode())
-            if r.get("ok"):
-                H.mesaj_kaydet("CANLI", chat, r["result"].get("message_id"))
-                return True
-        except urllib.error.HTTPError as e:
-            log(f"telegram hatası {e.code}")
-            if e.code == 429:
-                time.sleep(20); continue
-            return False
-        except Exception as e:
-            log("telegram ağ hatası " + type(e).__name__)
-        time.sleep(3)
+    r = H.tg_istek(f"https://api.telegram.org/bot{tok}/sendMessage", body, timeout=30, chat=chat, hiz=True, log=log)
+    if r.get("ok"):
+        H.mesaj_kaydet("CANLI", chat, r["result"].get("message_id"))
+        return True
+    log(f"telegram hatası {r.get('error_code')} {str(r.get('description') or '')[:100]}")
     return False
 
 
@@ -523,7 +514,8 @@ def tara(dry=False, no_tg=False, zorla=False, hepsi=False):
             continue
         adaylar.append((m, tur, anahtar))
     # oranlı (iddaa) maçlar önce
-    adaylar.sort(key=lambda x: (0 if x[0].get("iid") else 1, -(x[0]["dk"] or 0)))
+    # İ.Y 0.5 adayları önce ayrıntılı incelenir (ayrıntı bütçesi dolarsa İ.Y 0.5 geri kalmasın)
+    adaylar.sort(key=lambda x: (0 if x[1] == "iy05" else 1, 0 if x[0].get("iid") else 1, -(x[0]["dk"] or 0)))
     gidecek, n_detay = [], 0
     for m, tur, anahtar in adaylar[:MAX_DETAY]:
         try:
@@ -540,13 +532,22 @@ def tara(dry=False, no_tg=False, zorla=False, hepsi=False):
     log(f"tarama: {len(maclar)} canlı maç, {len(adaylar)} aday (0-0), {n_detay} ayrıntılı, {len(gidecek)} eşik üstü")
     if not gidecek:
         return 0
-    gidecek.sort(key=lambda x: (0 if x[3]["guven"] == "Yüksek" else 1, -x[3]["p"]))
-    gidecek = gidecek[:MAX_SATIR]
-    satirlar = [satir(m, tur, d) for m, tur, a, d in gidecek]
-    ok = True
-    if not no_tg or dry:
-        ok = tg_gonder("\n".join(satirlar), dry=dry or no_tg)
-    if ok and not dry and not no_tg:
+    # Öncelik İ.Y 0.5: İY 0.5 ÜST uyarıları ayrı ve İLK mesaj olarak gider; 2. yarı uyarıları sonra (hız sınırı temposuyla)
+    oncelik = lambda x: (0 if x[3]["guven"] == "Yüksek" else 1, -x[3]["p"])
+    iy05 = sorted([x for x in gidecek if x[1] == "iy05"], key=oncelik)
+    diger = sorted([x for x in gidecek if x[1] != "iy05"], key=oncelik)
+    iy05 = iy05[:MAX_SATIR]
+    diger = diger[:max(0, MAX_SATIR - len(iy05))]
+    gidecek = []
+    for grup in (iy05, diger):
+        if not grup:
+            continue
+        ok = True
+        if not no_tg or dry:
+            ok = tg_gonder("\n".join(satir(m, tur, d) for m, tur, a, d in grup), dry=dry or no_tg)
+        if ok:
+            gidecek += grup
+    if gidecek and not dry and not no_tg:
         for m, tur, anahtar, d in gidecek:
             st["gonderilen"][anahtar] = t.isoformat(timespec="seconds")
             st["uyarilar"].append({"ts": t.isoformat(timespec="seconds"), "tur": tur, "hn": m["hn"], "an": m["an"], "lig": m.get("lig"),

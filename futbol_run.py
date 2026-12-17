@@ -365,28 +365,15 @@ def tg_send(parts, dry, hedef="GUNLUK"):
     ok = True
     for i, m in enumerate(msgs, 1):
         body = urllib.parse.urlencode(H.ekle_konu({"chat_id": chat, "text": m, "disable_web_page_preview": "true"}, hedef, chat)).encode()
-        sent = False
-        for deneme in range(3):
-            try:
-                r = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=body), timeout=30).read().decode())
-                sent = bool(r.get("ok"))
-                if sent:
-                    H.mesaj_kaydet(hedef, chat, r["result"].get("message_id"))
-                break
-            except urllib.error.HTTPError as e:
-                try:
-                    desc = json.loads(e.read().decode()).get("description", "")
-                except Exception:
-                    desc = ""
-                F.log(f"telegram hatası {e.code}: {F.redact(desc)[:120]}")
-                if e.code == 429:
-                    time.sleep(5 * (deneme + 1)); continue
-                break
-            except Exception as e:
-                F.log("telegram hatası: " + F.redact(type(e).__name__ + " " + str(e))[:150])
-                time.sleep(2)
+        r = H.tg_istek(f"https://api.telegram.org/bot{tok}/sendMessage", body, timeout=30, chat=chat, hiz=True, log=F.log)
+        sent = bool(r.get("ok"))
+        if sent:
+            H.mesaj_kaydet(hedef, chat, r["result"].get("message_id"))
+        elif r.get("error_code"):
+            F.log(f"telegram hatası {r.get('error_code')}: {F.redact(str(r.get('description') or ''))[:120]}")
+        else:
+            F.log("telegram hatası: " + F.redact(str(r.get("description") or ""))[:150])
         ok = ok and sent
-        time.sleep(1.2)
     F.log(f"Telegram: {len(msgs)} mesaj {'gönderildi' if ok else 'gönderilirken hata oluştu'} (kanal {chat}, hedef {hedef}"
           + (f", konu {H.konu(hedef, chat)}" if H.konu(hedef, chat) else "") + ")")
     return ok
@@ -585,11 +572,17 @@ def cmd_rapor():
     if dry or not off:
         kap = (f"{len(fx)} maç, {len(var)} lig; analiz edilen {len(res)}, sıralanabilen {sum(len(v) for v in per_day.values())}, veri yetersiz "
                f"{len(res) - sum(len(v) for v in per_day.values())}." + (f" Fikstürü alınamayan gün: {', '.join(err)}." if err else ""))
+        _hs_kw = dict(dry=dry, kaynak="hafta sonu raporu", donem=f"{tr_date(dl[0])} – {tr_date(dl[-1])} (TSİ)", etiket="Hafta sonu")
+        try:
+            _hs = rapor_pazar_maclari(per_day, dl, top, 5, a4, 3)
+        except Exception as e:
+            _hs = None; F.log(f"[Hafta sonu] pazar konusu maçları hazırlanamadı: {type(e).__name__}: {e}")
+        if _hs is not None:
+            iy05_once_gonder(lambda **kw: pazar_konularina_gonder(_hs, dl[0], dl[-1], **_hs_kw, **kw))   # İ.Y 0.5 ilk
         gitti = tg_send(telegram_mesajlari(per_day, dl, top, kap, com, com2, a4), dry=dry)
-        if gitti or dry:           # pazar konuları: raporun listelediği maçlardan yalnızca o pazarda tahmini olanlar
+        if (gitti or dry) and _hs is not None:   # pazar konuları: raporun listelediği maçlardan yalnızca o pazarda tahmini olanlar
             try:
-                pazar_konularina_gonder(rapor_pazar_maclari(per_day, dl, top, 5, a4, 3), dl[0], dl[-1], dry=dry,
-                                        kaynak="hafta sonu raporu", donem=f"{tr_date(dl[0])} – {tr_date(dl[-1])} (TSİ)", etiket="Hafta sonu")
+                pazar_konularina_gonder(_hs, dl[0], dl[-1], haric=("IY05",), **_hs_kw)
             except Exception as e:
                 F.log(f"[Hafta sonu] pazar konularına gönderilemedi: {type(e).__name__}: {e}")
         if gitti and not dry and bid:
@@ -716,11 +709,17 @@ def cmd_ucl(hedef=None):
         if com2:
             parts.append("💬 MS yorumu (ücretsiz model)\n" + com2)
         parts.append("Düşük örneklem uyarısı: ŞL'de takım başına maç sayısı azdır. Güven etiketi kalibre olasılığın gücüne ve veri miktarına göre verilir. " + KD.NOT_KADRO + " " + F.NOT)
+        _ucl_kw = dict(dry=dry, kaynak="Şampiyonlar Ligi raporu", donem=f"{gun_etiket(iso)} (TSİ)", etiket="UCL")
+        try:
+            _ucl = rapor_pazar_maclari(per_day, [iso], top, 0, a4, 6)
+        except Exception as e:
+            _ucl = None; F.log(f"[UCL] pazar konusu maçları hazırlanamadı: {type(e).__name__}: {e}")
+        if _ucl is not None:
+            iy05_once_gonder(lambda **kw: pazar_konularina_gonder(_ucl, iso, iso, **_ucl_kw, **kw))   # İ.Y 0.5 ilk
         gitti = tg_send(parts, dry=dry)
-        if gitti or dry:           # pazar konuları: ŞL raporunun listelediği maçlardan yalnızca o pazarda tahmini olanlar
+        if (gitti or dry) and _ucl is not None:   # pazar konuları: ŞL raporunun listelediği maçlardan yalnızca o pazarda tahmini olanlar
             try:
-                pazar_konularina_gonder(rapor_pazar_maclari(per_day, [iso], top, 0, a4, 6), iso, iso, dry=dry,
-                                        kaynak="Şampiyonlar Ligi raporu", donem=f"{gun_etiket(iso)} (TSİ)", etiket="UCL")
+                pazar_konularina_gonder(_ucl, iso, iso, haric=("IY05",), **_ucl_kw)
             except Exception as e:
                 F.log(f"[UCL] pazar konularına gönderilemedi: {type(e).__name__}: {e}")
         if gitti and not dry and ucl_bid:
@@ -816,6 +815,16 @@ def g10_satirlar(i, r, yon, py, uzun=False):
 
 
 # ----------------------------------------------------------------------------- forum pazar konuları (yalnızca yönlendirme/sunum)
+def iy05_once_gonder(gonder_fn):
+    """Öncelik İ.Y 0.5: IY05 konusu, GUNLUK listesinden ÖNCE gönderilir (ilk mesaj beklemeden gider). gonder_fn(sadece=...) çağrılır."""
+    try:
+        import futbol_hedef as H
+        if H.forum() and H.konu("IY05") is not None:
+            gonder_fn(sadece=("IY05",))
+    except Exception as e:
+        F.log(f"IY05 konusu önden gönderilemedi: {type(e).__name__}: {e}")
+
+
 # Günlük liste GUNLUK konusuna gittikten sonra aynı seçim, her pazar için kendi konusuna ayrıca yazılır. Hesaplar değişmez;
 # yalnızca günlük listede zaten hesaplanmış değerler (İY 0,5, korner, İY/MS combo, MS 1/X/2, MS gol, KG) pazara göre gösterilir.
 PAZAR_BASLIK = {"IY05": "📊 İ.Y 0.5 Alt/Üst", "IYKORNER": "🚩 İ.Y Korner Tahmini", "IYMS": "🎯 İlk Yarı MS (İY/MS)",
@@ -929,7 +938,7 @@ def rapor_pazar_maclari(per_day, gunler, top, top_ist, a4=None, top_sonuc=0):
     return [(r, g10_yon(r)[0] if r.get("p") is not None else None) for r in sec]
 
 
-def pazar_konularina_gonder(secilen, iso, iso2, dry=False, kaynak="günlük liste", donem=None, etiket="Günlük10"):
+def pazar_konularina_gonder(secilen, iso, iso2, dry=False, kaynak="günlük liste", donem=None, etiket="Günlük10", sadece=None, haric=None):
     """Listeyi pazar konularına (IY05, IYKORNER, IYMS, MS, KG) gönderir; her konu yalnızca o pazarda tahmini olan maçları alır.
     Yalnızca tek forum grubu kuruluysa çalışır."""
     import futbol_hedef as H
@@ -942,6 +951,8 @@ def pazar_konularina_gonder(secilen, iso, iso2, dry=False, kaynak="günlük list
         return
     for ad, parts in msj.items():
         if H.konu(ad) is None:
+            continue
+        if (sadece is not None and ad not in sadece) or (haric is not None and ad in haric):
             continue
         try:
             if dry:
@@ -1097,9 +1108,10 @@ def cmd_gunluk10():
     open(os.path.join(F.RAPOR, "gunluk10_latest.md"), "w", encoding="utf-8").write(mdt)
     F.log(f"[Günlük10] rapor yazıldı: {pth} ({len(mdt)} karakter), toplam {time.time() - t0:.0f} sn")
     if dry or not off:
+        iy05_once_gonder(lambda **kw: pazar_konularina_gonder(secilen, iso, iso2, dry=dry, **kw))   # İ.Y 0.5 ilk, GUNLUK'ten önce
         sent = tg_send(parts, dry=dry)
         if dry:
-            pazar_konularina_gonder(secilen, iso, iso2, dry=True)
+            pazar_konularina_gonder(secilen, iso, iso2, dry=True, haric=("IY05",))
         if sent and not dry:
             try:    # SS Alınacak Maçlar kanalı: bugünkü seçimden ekran görüntüsü alınacak maçların kısa listesi (yalnızca kanal tanımlıysa)
                 import futbol_hedef as H
@@ -1110,7 +1122,7 @@ def cmd_gunluk10():
                     tg_send(["\n".join(ssl)], dry=False, hedef="SS")
             except Exception as e:
                 F.log(f"[Günlük10] SS listesi gönderilemedi: {type(e).__name__}")
-            pazar_konularina_gonder(secilen, iso, iso2)      # pazar konuları: İY 0.5, İY Korner, İY/MS, MS, KG
+            pazar_konularina_gonder(secilen, iso, iso2, haric=("IY05",))   # kalan pazar konuları: İY Korner, İY/MS, MS, KG
             try:
                 S.kaydet_gunluk(iso, secilen, gonderildi=True)
             except Exception as e:
