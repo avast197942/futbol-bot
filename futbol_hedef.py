@@ -11,6 +11,8 @@ Hedefler (tek forum grubundaki konular; eski ayrı kanal/grup kurulumu geriye uy
   SONUC    -> 📋 Günlük Sonuç Raporu
   SS       -> 📸 SS Alınacak Maçlar       (günlük listeden ekran görüntüsü alınacak maçlar)
   UYE      -> 💬 Üye SS ve Sohbet         (üyeler SS yazar/gönderir; bot orada cevaplar; açık konu)
+  IY15     -> ⚡ İ.Y 1.5 Alt/Üst           (canlı tarama: ilk yarı 1.5 alt/üst uyarıları)
+  MS25     -> 🔥 2.5 Alt/Üst              (canlı tarama: maç sonu 2.5 alt/üst uyarıları)
 
 Sohbet kimliği şu sırayla bulunur: ortam değişkeni FUTBOL_CHAT_<AD> -> state/chat_haritasi.json (bot sohbete eklenince başlığa göre
 kendiliğinden doldurulur) -> eski FUTBOL_TELEGRAM_CHAT_ID (geri dönüş; davranış değişmez). Belirtilmemiş hedefe gönderim yapılmaz.
@@ -32,6 +34,8 @@ BASLIK = {
     "SONUC": "Günlük Sonuç Raporu",
     "SS": "SS Alınacak Maçlar",
     "UYE": "Üye SS ve Sohbet",
+    "IY15": "İ.Y 1.5 Alt/Üst",
+    "MS25": "2.5 Alt/Üst",
 }
 # Eski ayrı kanal/grup başlıkları (geriye uyum: başlığa göre kimlik öğrenme ve üye grubu ayrımı bozulmasın)
 ESKI_BASLIK = {
@@ -218,7 +222,7 @@ def uyari_kur(tok, ad, chat_id, log=print):
 # ------------------------------------------------------------------ otomatik temizlik (UYE hariç tüm hedef kanallar/konular; UYE grubu/konusu ve sabit uyarı hariç)
 GUNLUK_LOG = os.path.join(HOME, "state", "kanal_mesajlari.jsonl")
 TEMIZ_SN = 47 * 3600          # Telegram deleteMessage 48 saatten eski mesajlarda çalışmaz
-KANALLAR = ("GUNLUK", "IY05", "IYKORNER", "IYMS", "MS", "KG", "CANLI", "SONUC", "SS")
+KANALLAR = ("GUNLUK", "IY05", "IYKORNER", "IYMS", "MS", "KG", "CANLI", "SONUC", "SS", "IY15", "MS25")
 
 
 def mesaj_kaydet(ad, chat_id, message_id):
@@ -277,7 +281,8 @@ KONULAR = [("GUNLUK", "📅 Günlük Maç Tahminleri", True), ("IY05", "📊 İ.
            ("IYKORNER", "🚩 İ.Y Korner Tahmini", True), ("IYMS", "🎯 İlk Yarı MS", True),
            ("MS", "⚽ MS (Maç Sonucu)", True), ("KG", "🤝 KG Var/Yok", True),
            ("CANLI", "🔴 Canlı Tahmin", True), ("SONUC", "📋 Günlük Sonuç Raporu", True),
-           ("SS", "📸 SS Alınacak Maçlar", True), ("UYE", "💬 Üye SS ve Sohbet", False)]   # (ad, konu adı, yalnız yöneticiye açık)
+           ("SS", "📸 SS Alınacak Maçlar", True), ("UYE", "💬 Üye SS ve Sohbet", False),
+           ("IY15", "⚡ İ.Y 1.5 Alt/Üst", True), ("MS25", "🔥 2.5 Alt/Üst", True)]   # canlı maç konuları (17.12.2026)   # (ad, konu adı, yalnız yöneticiye açık)
 
 
 def gorulen(chat_obj, log=print):

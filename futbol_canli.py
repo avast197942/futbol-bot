@@ -65,6 +65,11 @@ IY_DK = (18, 32)
 IY_YUKSEK, IY_DUSUK, IY_ORANSIZ = 0.63, 0.55, 0.60
 Y2_DK_MAX = 55
 Y2_YUKSEK, Y2_DUSUK, Y2_ORANSIZ = 0.84, 0.78, 0.80
+# Canlı İ.Y 1.5 ve MS 2.5 Alt/Üst konuları (17.12.2026; eşikler kalibre edilmedi, karne ile ölçülecek)
+AU_IY15_DK = (10, 40)     # İY 1.5: ilk yarı bu dakikalar arasında
+AU_MS25_DK = (15, 80)     # MS 2.5: dk 15'ten 80'e kadar (devre arası dahil)
+AU_UST_YUKSEK, AU_UST_DUSUK = 0.68, 0.60    # ÜST uyarısı için gereken olasılık
+AU_ALT_YUKSEK, AU_ALT_DUSUK = 0.80, 0.72    # ALT uyarısı (kalan sürede gol gelmemesi) için gereken olasılık
 MAX_SATIR = 10           # bir taramada en çok kaç uyarı
 MAX_DETAY = 80           # bir taramada en çok kaç maçın istatistik/oran ayrıntısı çekilir
 HARIC = re.compile(r"\((K|U\d\d|E)\)|\bU-?(1[5-9]|2[0-3])\b|kad[ıi]n|women|wom\.|\bII\b|\bB\b$|reserve|rezerv|gen[çc]ler|youth|junior|"
@@ -468,20 +473,144 @@ def satir(m, tur, d):
     return f"⚽ {m['hn']} - {m['an']}{lig} {dk} | 2. YARI 0.5 ÜST | {d['guven']} güven"
 
 
+# ------------------------------------------------------------------ canlı İ.Y 1.5 / MS 2.5 Alt/Üst (FB-8)
+def beklenti_hesapla(m, pre):
+    """degerlendir() ile AYNI kaynaklar ve formüllerle maç sonuna kadar kalan gol beklentisi (λ) ve ilk yarı payı.
+    Mevcut degerlendir() değiştirilmedi; bu işlev yalnızca yeni İY 1.5 / MS 2.5 analizleri içindir."""
+    dk = m["dk"] or 45
+    devre = 1 if m["per"] == 1 else ("IY" if m["per"] == "IY" else 2)
+    w1, w2 = paylar(dk, devre)
+    pe = pre_bul(pre, m.get("ihn") or m["hn"], m.get("ian") or m["an"], m.get("d")) if pre else None
+    lam_pre, kaynak = None, []
+    if pe:
+        o = pe.get("o", {})
+        adaylar = []
+        if o.get("ms25"):
+            l = lam_coz(o["ms25"], 3)
+            if l: adaylar.append(l)
+        if o.get("iy05"):
+            l1 = -math.log(max(1e-6, 1 - o["iy05"]))
+            adaylar.append(l1 / PAY1)
+        if adaylar:
+            lam_pre = sum(adaylar) / len(adaylar); kaynak.append("maç önü oran")
+    lam_live_rem = None
+    if m.get("iid"):
+        cl = canli_oran(m["iid"])
+        if cl:
+            g = sum(m["g"])
+            sec = min(cl, key=lambda x: abs(x[1] - 0.5))
+            k = int(math.floor(sec[0])) + 1 - g
+            lam_live_rem = lam_coz(sec[1], k) if k > 0 else None
+            if lam_live_rem:
+                kaynak.append("canlı oran")
+    ist = mk_istatistik(m["mkid"]) if m.get("mkid") else None
+    if ist:
+        kaynak.append("istatistik")
+    oranli = lam_live_rem is not None
+    carpan, tempo = tempo_carpani(ist, m.get("korner_i"), dk if devre != "IY" else 45, oranli)
+    lam_rem = lam_live_rem if lam_live_rem is not None else (lam_pre or LIG_ORT) * (w1 + w2)
+    lam_rem *= carpan
+    degisim = None
+    if lam_live_rem is not None and lam_pre:
+        bek = lam_pre * (w1 + w2)
+        degisim = lam_live_rem / bek if bek > 0 else None
+    pay1 = w1 / (w1 + w2) if (w1 + w2) > 0 else 0.0
+    return {"lam_rem": lam_rem, "pay1": pay1, "lam_pre": lam_pre, "lam_live_rem": lam_live_rem, "degisim": degisim,
+            "tempo": tempo, "ist": ist, "oranli": oranli, "kaynak": kaynak, "devre": devre}
+
+
+def _au_guven(m, b, p, yon):
+    """Yeni alt/üst uyarıları için güven: mevcut canlı eşik mantığına benzer (oran/istatistik desteği, kırmızı kart)."""
+    oran_var = b["oranli"] or b["lam_pre"] is not None
+    yuksek, dusuk = (AU_UST_YUKSEK, AU_UST_DUSUK) if yon == "ÜST" else (AU_ALT_YUKSEK, AU_ALT_DUSUK)
+    guven = None
+    if oran_var:
+        destek = b["ist"] or b["oranli"]
+        deg = b["degisim"]
+        uyum = deg is None or (deg >= 0.95 if yon == "ÜST" else deg <= 1.05)
+        if p >= yuksek and uyum and destek:
+            guven = "Yüksek"
+        elif p >= dusuk:
+            guven = "Düşük"
+    elif b["ist"] and p >= yuksek:
+        guven = "Düşük"
+    if m.get("kirmizi") and sum(m["kirmizi"]) and guven == "Yüksek":
+        guven = "Düşük"
+    return guven
+
+
+def altust_adaylari(m):
+    """Maç hangi yeni canlı pazarlar için aday? -> ['iy15', 'ms25'] alt kümesi. Skoru sınıra ulaşmış pazar aday değildir."""
+    out = []
+    dk = m.get("dk")
+    if dk is None or not m.get("g"):
+        return out
+    if m["per"] == 1 and AU_IY15_DK[0] <= dk <= AU_IY15_DK[1] and sum(m["g"]) < 2:
+        out.append("iy15")
+    if m["per"] in (1, "IY", 2) and sum(m["g"]) < 3 and (m["per"] == "IY" or AU_MS25_DK[0] <= dk <= AU_MS25_DK[1]):
+        out.append("ms25")
+    return out
+
+
+def altust_degerlendir(m, pazar, b):
+    """b = beklenti_hesapla(m). Poisson: kalan gol ~ Poisson(λ). -> uyarı dict ya da None (eşik altı / veri yok)."""
+    g = sum(m["g"])
+    if pazar == "iy15":
+        if b["devre"] != 1:
+            return None
+        lam = b["lam_rem"] * b["pay1"]          # ilk yarı sonuna kadar kalan gol beklentisi
+        gerek = 2 - g                          # İY toplam 2 gole ulaşmak için gereken gol
+    else:
+        lam = b["lam_rem"]                     # maç sonuna kadar kalan gol beklentisi
+        gerek = 3 - g                          # toplam 3 gole ulaşmak için gereken gol
+    if gerek <= 0 or lam < 0:
+        return None
+    p_ust = pois_ge(lam, gerek)
+    p_alt = 1 - p_ust
+    # ÜST: gol temposu yüksek; ALT: ancak skor şu an sınırın bir altındaysa ve süre azaldıysa anlamlı (gerek gol gelmemeli)
+    secenekler = []
+    gu = _au_guven(m, b, p_ust, "ÜST")
+    if gu:
+        secenekler.append(("ÜST", p_ust, gu))
+    if g == (1 if pazar == "iy15" else 2) or (pazar == "iy15" and (m["dk"] or 0) >= 25) or (pazar == "ms25" and (m["per"] != 1 or (m["dk"] or 0) >= 35)):
+        ga = _au_guven(m, b, p_alt, "ALT")
+        if ga:
+            secenekler.append(("ALT", p_alt, ga))
+    if not secenekler:
+        return None
+    yon, p, guven = max(secenekler, key=lambda x: (x[2] == "Yüksek", x[1]))
+    return {"pazar": pazar, "yon": yon, "p": round(p, 3), "guven": guven, "lam": round(lam, 3), "kaynak": b["kaynak"],
+            "degisim": b["degisim"] and round(b["degisim"], 2), "tempo": b["tempo"] and round(b["tempo"], 2),
+            "lam_pre": b["lam_pre"] and round(b["lam_pre"], 2), "lam_live_rem": b["lam_live_rem"] and round(b["lam_live_rem"], 2)}
+
+
+def altust_satir(m, d):
+    lig = f" ({m['lig']})" if m.get("lig") else ""
+    g = m["g"]
+    dk = "devre arası" if m["per"] == "IY" else f"dk {m['dk']}"
+    ad = "İY 1.5" if d["pazar"] == "iy15" else "MS 2.5"
+    return f"⚽ {m['hn']} - {m['an']}{lig} {dk} {g[0]}-{g[1]} | {ad} {d['yon']} | %{round(d['p'] * 100)} | {d['guven']} güven"
+
+
+AU_HEDEF = {"iy15": "IY15", "ms25": "MS25"}
+
+
 # ------------------------------------------------------------------ telegram
-def tg_gonder(metin, dry):
-    import futbol_hedef as H   # yönlendirme: canlı takip edilen maçlar -> CANLI kanalı (yoksa eski kanal)
-    chat = H.chat("CANLI") or TG_CHAT_DEFAULT
+def tg_gonder(metin, dry, hedef="CANLI"):
+    import futbol_hedef as H   # yönlendirme: canlı takip edilen maçlar -> CANLI kanalı (yoksa eski kanal); IY15/MS25 -> yeni canlı konular
+    if hedef != "CANLI" and not H.konu(hedef):
+        log(f"{hedef} konusu forumda yok; gönderilmedi"); return False
+    chat = H.chat(hedef) or TG_CHAT_DEFAULT
     if dry:
         print(f"----- TELEGRAM KURU (kanal {chat}; GÖNDERİLMEDİ) -----\n{metin}\n-----", flush=True)
         return True
     tok = os.environ.get("FUTBOL_TELEGRAM_BOT_TOKEN", "").strip()
     if not tok or not chat:
         log("FUTBOL_TELEGRAM_BOT_TOKEN veya FUTBOL_TELEGRAM_CHAT_ID yok; gönderilmedi"); return False
-    body = urllib.parse.urlencode(H.ekle_konu({"chat_id": chat, "text": metin[:4000], "disable_web_page_preview": "true"}, "CANLI", chat)).encode()
+    body = urllib.parse.urlencode(H.ekle_konu({"chat_id": chat, "text": metin[:4000], "disable_web_page_preview": "true"}, hedef, chat)).encode()
     r = H.tg_istek(f"https://api.telegram.org/bot{tok}/sendMessage", body, timeout=30, chat=chat, hiz=True, log=log)
     if r.get("ok"):
-        H.mesaj_kaydet("CANLI", chat, r["result"].get("message_id"))
+        H.mesaj_kaydet(hedef, chat, r["result"].get("message_id"))
         return True
     log(f"telegram hatası {r.get('error_code')} {str(r.get('description') or '')[:100]}")
     return False
@@ -513,6 +642,14 @@ def tara(dry=False, no_tg=False, zorla=False, hepsi=False):
         if anahtar in st["gonderilen"]:
             continue
         adaylar.append((m, tur, anahtar))
+    # yeni canlı pazarlar: İY 1.5 (IY15 konusu) ve MS 2.5 (MS25 konusu). Anahtar pazara göredir; bir maç her pazarda en çok bir kez uyarılır.
+    au_aday = []
+    for m in maclar:
+        for pz in altust_adaylari(m):
+            anahtar = f"{pz}|{nk(m['hn'])}|{nk(m['an'])}"
+            if anahtar not in st["gonderilen"]:
+                au_aday.append((m, pz, anahtar))
+    au_aday.sort(key=lambda x: (0 if x[1] == "iy15" else 1, 0 if x[0].get("iid") else 1))
     # oranlı (iddaa) maçlar önce
     # İ.Y 0.5 adayları önce ayrıntılı incelenir (ayrıntı bütçesi dolarsa İ.Y 0.5 geri kalmasın)
     adaylar.sort(key=lambda x: (0 if x[1] == "iy05" else 1, 0 if x[0].get("iid") else 1, -(x[0]["dk"] or 0)))
@@ -529,8 +666,26 @@ def tara(dry=False, no_tg=False, zorla=False, hepsi=False):
         if d["guven"]:
             gidecek.append((m, tur, anahtar, d))
         time.sleep(0.15)
-    log(f"tarama: {len(maclar)} canlı maç, {len(adaylar)} aday (0-0), {n_detay} ayrıntılı, {len(gidecek)} eşik üstü")
-    if not gidecek:
+    au_gidecek, bellek = [], {}
+    for m, pz, anahtar in au_aday:
+        if n_detay >= MAX_DETAY + 40:
+            break
+        mk_ = id(m)
+        try:
+            if mk_ not in bellek:
+                bellek[mk_] = beklenti_hesapla(m, pre); n_detay += 1
+                time.sleep(0.15)
+            d = altust_degerlendir(m, pz, bellek[mk_])
+        except Exception as e:
+            log("alt/üst değerlendirme hatası " + type(e).__name__ + " " + str(e)[:100]); continue
+        if hepsi:
+            print(f"  [{pz}] {m['hn']} - {m['an']} per={m['per']} dk={m['dk']} skor={m['g']} -> "
+                  + (f"{d['yon']} p={d['p']} güven={d['guven']} λ={d['lam']}" if d else "eşik altı"), flush=True)
+        if d:
+            au_gidecek.append((m, pz, anahtar, d))
+    log(f"tarama: {len(maclar)} canlı maç, {len(adaylar)} aday (0-0), {n_detay} ayrıntılı, {len(gidecek)} eşik üstü, "
+        f"{len(au_aday)} İY1.5/MS2.5 aday, {len(au_gidecek)} alt/üst eşik üstü")
+    if not gidecek and not au_gidecek:
         return 0
     # Öncelik İ.Y 0.5: İY 0.5 ÜST uyarıları ayrı ve İLK mesaj olarak gider; 2. yarı uyarıları sonra (hız sınırı temposuyla)
     oncelik = lambda x: (0 if x[3]["guven"] == "Yüksek" else 1, -x[3]["p"])
@@ -538,8 +693,9 @@ def tara(dry=False, no_tg=False, zorla=False, hepsi=False):
     diger = sorted([x for x in gidecek if x[1] != "iy05"], key=oncelik)
     iy05 = iy05[:MAX_SATIR]
     diger = diger[:max(0, MAX_SATIR - len(iy05))]
+    au_ok = []
     gidecek = []
-    for grup in (iy05, diger):
+    for grup in (iy05,):
         if not grup:
             continue
         ok = True
@@ -547,6 +703,34 @@ def tara(dry=False, no_tg=False, zorla=False, hepsi=False):
             ok = tg_gonder("\n".join(satir(m, tur, d) for m, tur, a, d in grup), dry=dry or no_tg)
         if ok:
             gidecek += grup
+    # İ.Y 0.5 ilk mesajdan SONRA: İY 1.5 (IY15), MS 2.5 (MS25), en son mevcut 2. yarı uyarıları; hepsi ortak hız sınırıyla
+    oncelik_au = lambda x: (0 if x[3]["guven"] == "Yüksek" else 1, -x[3]["p"])
+    for pz in ("iy15", "ms25"):
+        grup = sorted([x for x in au_gidecek if x[1] == pz], key=oncelik_au)[:MAX_SATIR]
+        if not grup:
+            continue
+        ok = True
+        if not no_tg or dry:
+            ok = tg_gonder("\n".join(altust_satir(m, d) for m, p_, a, d in grup), dry=dry or no_tg, hedef=AU_HEDEF[pz])
+        if ok:
+            au_ok += grup
+    for grup in (diger,):
+        if not grup:
+            continue
+        ok = True
+        if not no_tg or dry:
+            ok = tg_gonder("\n".join(satir(m, tur, d) for m, tur, a, d in grup), dry=dry or no_tg)
+        if ok:
+            gidecek += grup
+    if au_ok and not dry and not no_tg:
+        for m, pz, anahtar, d in au_ok:
+            st["gonderilen"][anahtar] = t.isoformat(timespec="seconds")
+            st["uyarilar"].append({"ts": t.isoformat(timespec="seconds"), "tur": f"{pz}{d['yon'].lower()}", "hn": m["hn"], "an": m["an"],
+                                   "lig": m.get("lig"), "mkid": m.get("mkid"), "iid": m.get("iid"), "dk": m["dk"], "per": m["per"],
+                                   "skor": list(m["g"]), "p": d["p"], "guven": d["guven"], "kaynak": d["kaynak"],
+                                   "degisim": d["degisim"], "tempo": d["tempo"]})
+        F.jsave(sp, st)
+        log(f"Telegram: {len(au_ok)} İY1.5/MS2.5 uyarısı gönderildi")
     if gidecek and not dry and not no_tg:
         for m, tur, anahtar, d in gidecek:
             st["gonderilen"][anahtar] = t.isoformat(timespec="seconds")
@@ -576,8 +760,13 @@ def karne(gun=None):
         sonuc = "veri yok"
         if r and r[5] == 4 and re.fullmatch(r"\d+-\d+", r[7] or ""):
             ih, ia = map(int, r[7].split("-")); mh, ma = int(r[12] or 0), int(r[13] or 0)
-            if x["tur"] == "iy05":
+            tur_ = x["tur"]
+            if tur_ == "iy05":
                 sonuc = "TUTTU" if ih + ia >= 1 else "TUTMADI"
+            elif tur_ in ("iy15üst", "iy15alt"):
+                sonuc = "TUTTU" if (ih + ia >= 2) == (tur_ == "iy15üst") else "TUTMADI"
+            elif tur_ in ("ms25üst", "ms25alt"):
+                sonuc = "TUTTU" if (mh + ma >= 3) == (tur_ == "ms25üst") else "TUTMADI"
             else:
                 sonuc = "TUTTU" if (mh + ma) - (ih + ia) >= 1 else "TUTMADI"
         k = (x["tur"], x["guven"]); say.setdefault(k, [0, 0, 0])

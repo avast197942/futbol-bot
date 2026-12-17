@@ -118,5 +118,22 @@ Adında "futbol" geçen bir grup/süpergrup, Konular açık ve bot yönetici (ko
 8. 📋 Günlük Sonuç Raporu (SONUC)
 9. 📸 SS Alınacak Maçlar (SS)
 10. 💬 Üye SS ve Sohbet (UYE)
+11. ⚡ İ.Y 1.5 Alt/Üst (IY15) — canlı tarama uyarıları
+12. 🔥 2.5 Alt/Üst (MS25) — canlı tarama uyarıları
 
-İlk dokuz konu yalnız yöneticiye açıktır; 💬 Üye SS ve Sohbet üyelere açıktır. Açıklamaya, her konuya ve gruba yasal uyarı yazılıp sabitlenir. Kimlikler `state/chat_haritasi.json` içindedir. Eksik koşul `forum_durum` alanına yazılır. Daha önce dört konuyla kurulmuş forumda eksik konular, gruptan bir sonraki mesaj/olay geldiğinde tamamlanır; eski "🔴 Canlı Maçlar" ve "📅 Günlük Maçlar" konuları yeniden adlandırılmaz, gerekirse elle silinebilir. Canlı, günlük ve SS listesi mesajları ilgili konuya gider; üye SS cevapları yalnızca son konuda verilir. 47 saatlik temizlik Üye SS ve Sohbet dışındaki konulardaki bot mesajlarına uygulanır.
+Üye SS ve Sohbet dışındaki konular yalnız yöneticiye açıktır; 💬 Üye SS ve Sohbet üyelere açıktır. Açıklamaya, her konuya ve gruba yasal uyarı yazılıp sabitlenir. Kimlikler `state/chat_haritasi.json` içindedir. Eksik koşul `forum_durum` alanına yazılır. Daha önce dört konuyla kurulmuş forumda eksik konular, gruptan bir sonraki mesaj/olay geldiğinde tamamlanır; eski "🔴 Canlı Maçlar" ve "📅 Günlük Maçlar" konuları yeniden adlandırılmaz, gerekirse elle silinebilir. Canlı, günlük ve SS listesi mesajları ilgili konuya gider; üye SS cevapları yalnızca son konuda verilir. 47 saatlik temizlik Üye SS ve Sohbet dışındaki konulardaki bot mesajlarına uygulanır.
+
+### Canlı İ.Y 1.5 ve MS 2.5 Alt/Üst (17.12.2026)
+
+Canlı tarama (`futbol_canli.py`), mevcut 🔴 Canlı Tahmin uyarılarına ek olarak iki yeni konuya uyarı yazar:
+
+- ⚡ **İ.Y 1.5 Alt/Üst (IY15):** ilk yarı dk 10–40, ilk yarı golü 2'den az. İlk yarı sonuna kadar kalan gol beklentisinden Poisson ile `P(İY toplam ≥ 2)` (ÜST) ve `P(İY toplam ≤ 1)` (ALT) hesaplanır. ALT yalnızca skor 1 goldeyse ya da dk ≥ 25 ise değerlendirilir.
+- 🔥 **2.5 Alt/Üst (MS25):** dk 15–80 (devre arası dahil), toplam gol 3'ten az. Maç sonuna kadar kalan gol beklentisinden `P(toplam ≥ 3)` (ÜST) ve `P(toplam ≤ 2)` (ALT). ALT yalnızca skor 2 goldeyse, devre arası/2. yarıda ya da ilk yarıda dk ≥ 35 ise değerlendirilir.
+
+Kalan gol beklentisi mevcut canlı modelle aynı kaynaklardan gelir (canlı oran, maç önü oran, Maçkolik istatistik temposu). Eşikler: ÜST ≥ %68 Yüksek / ≥ %60 Düşük; ALT ≥ %80 Yüksek / ≥ %72 Düşük. Eşikler geçmiş veriyle kalibre edilmedi; uyarılar `state/canli_<gün>.json` içine yazılır ve `karne` ile ölçülür. Bir maç her pazarda en çok bir kez uyarılır.
+
+Gönderim sırası: önce 🔴 Canlı Tahmin konusuna İ.Y 0.5 ÜST, sonra IY15, sonra MS25, en son 🔴 Canlı Tahmin konusuna 2. yarı uyarıları (ortak hız sınırıyla). Günlük listenin pazar dağıtımı değişmedi; yeni iki konuya günlük liste gitmez. Bu iki konuda kurucu SS'i tam analiz alır.
+
+```
+python3 tests/test_canli_altust.py
+```
