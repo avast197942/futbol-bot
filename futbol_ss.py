@@ -19,7 +19,7 @@ Kullanım: futbol_ss.py                 (kuyruk işçisi; tek kopya, kilit 47243
           futbol_ss.py --test-mac <maçkolik_id> [--tarih YYYY-MM-DD] [--soru "KG var mı"]   (maç önü analizi; --tarih öncesi veriyle)
           futbol_ss.py --test-metin "Atalanta Inter"   |   karne [--yazdir]   |   karne-isle
 """
-import json, math, os, re, socket, subprocess, sys, time, urllib.request, html as _html
+import difflib, json, math, os, re, socket, subprocess, sys, time, urllib.request, html as _html
 from datetime import date, datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -135,6 +135,104 @@ def satir_dict(r):
                 lig_kod=r[36][9])
 
 
+# FB-9: SS eşleştirmesine özel hariç listesi. C.HARIC'ten farkı: profesyonel B / II / Jong takımları (Eerste Divisie, 3. Liga,
+# Segunda vb.) ELENMEZ. Kadın, genç (U15-U23), hazırlık, futbol dışı sporlar yine elenir. Canlı/günlük filtre (C.HARIC) değişmedi.
+SS_HARIC = re.compile(r"\((K|U\d\d|E)\)|\bU-?(1[5-9]|2[0-3])\b|kad[ıi]n|women|wom\.|gen[çc]ler|youth|junior|"
+                      r"haz[ıi]rl[ıi]k|friendl|basketbol|basketball|bnxt|euroleague|nba\b|voleybol|hentbol|futsal|plaj|esoccer|e-futbol|simul",
+                      re.I)
+# Rezerv işareti uyuşmazsa (biri Jong/II/B, diğeri A takım) benzerlik bu katsayıyla düşer: A takım ile rezerv takım karışmasın.
+REZ_CEZA = 0.35   # iki takımın ortalaması: (0.35 + 1.0) / 2 = 0.675 < 0.72 eşik
+
+
+def ss_takim(ad):
+    """Takım adı -> (çekirdek ad, rezerv_mi). 'Jong X', 'X II', 'X B' rezerv sayılır ve işaret atılır.
+    İstisna: adı 'II' ile biten ama rezerv olmayan kulüpler (Willem II) rezerv sayılmaz."""
+    n = C.nk(ad)
+    t = n.split()
+    rez = False
+    if len(t) > 1 and t[0] == "jong":
+        rez = True; t = t[1:]
+    if len(t) > 1 and t[0] == "fc":
+        t = t[1:]
+    if len(t) > 1 and t[-1] in ("ii", "b") and " ".join(t) not in SS_II_KULUP:
+        rez = True; t = t[:-1]
+    if len(t) > 1 and t[-1] == "jong":          # nadir: 'PSV Jong'
+        rez = True; t = t[:-1]
+    return (" ".join(t) or n), rez
+
+
+SS_II_KULUP = {"willem ii"}
+SS_GENC = re.compile(r"\((U\d\d)\)|\bU-?(1[5-9]|2[0-3])\b|gen[çc]ler|youth|junior", re.I)
+
+
+def _ss_genc_uyumsuz(sorgu, aday):
+    """Sorgudaki takım genç takım (U19 vb.) ama aday A takımsa True: genç takım sorgusu A takımla eşleşmesin."""
+    return bool(SS_GENC.search(sorgu or "")) and not SS_GENC.search(aday or "")
+
+
+def ss_benzer(a, b):
+    """SS için takım benzerliği: Jong X ~ X II ~ X B; rezerv işareti yalnız bir tarafta varsa ceza."""
+    ca, ra = ss_takim(a)
+    cb, rb = ss_takim(b)
+    if not ca or not cb:
+        return 0.0
+    if ca == cb or ca in cb or cb in ca:
+        s = 1.0
+    else:
+        s = difflib.SequenceMatcher(None, ca, cb).ratio()
+        # 'Jong AZ' ~ 'AZ Alkmaar II': kısa çekirdek diğerinin ilk kelimesiyse güçlü eşleşme
+        ta, tb = ca.split(), cb.split()
+        if (len(ta) == 1 and tb and ta[0] == tb[0] and len(ta[0]) >= 2) or (len(tb) == 1 and ta and tb[0] == ta[0] and len(tb[0]) >= 2):
+            s = max(s, 0.9)
+    if ra != rb:
+        s *= REZ_CEZA
+    if _ss_genc_uyumsuz(a, b):
+        s *= REZ_CEZA
+    return s
+
+
+def _ss_kapsar_eski(ad, tt):
+    """Metin modunun önceki kuralı (değişmedi): adı >=4 harflik kelimeleri metinde geçiyor mu."""
+    tk = [w for w in C.nk(ad).split() if len(w) >= 4 and w not in T.GENEL]
+    return sum(1 for w in tk if w in tt or any(x.startswith(w) for x in tt)) / len(tk) if tk else 0.0
+
+
+def _ss_metin_rez(metin):
+    """Metindeki kelimeler ve her birinin rezerv işaretli olup olmadığı -> [(kelime, rez)].
+    'jong' kendisinden sonraki kelimeyi, 'ii'/'b' kendisinden önceki kelimeyi rezerv yapar (Willem II hariç)."""
+    t = C.nk(metin).split()
+    out = []
+    for i, w in enumerate(t):
+        rez = (i > 0 and t[i - 1] == "jong") or \
+              (i + 1 < len(t) and t[i + 1] in ("ii", "b") and " ".join(t[i:i + 2]) not in SS_II_KULUP)
+        out.append((w, rez))
+    return out
+
+
+def ss_kapsar(ad, metin, tt=None):
+    """Metin modu kapsama. Aday rezerv (Jong/II/B) değilse önceki kural aynen. Aday rezervse çekirdek adın kelimeleri
+    (kısa 'psv', 'az' dahil) metinde aranır ve metinde o takım Jong/II/B işaretli olmalıdır."""
+    if tt is None:
+        tt = set(C.nk(metin).split())
+    c, rez = ss_takim(ad)
+    if not rez:
+        return _ss_kapsar_eski(ad, tt)
+    tk = [w for w in c.split() if len(w) >= 2 and w not in T.GENEL and w not in ("jong", "ii", "b")]
+    if not tk:
+        return 0.0
+    mt = _ss_metin_rez(metin)
+    gecen, rez_isaretli = 0, False
+    for w in tk:
+        hit = [r for x, r in mt if x == w or (len(w) >= 4 and x.startswith(w))]
+        if hit:
+            gecen += 1
+            if any(hit):
+                rez_isaretli = True
+    if not gecen or not rez_isaretli:      # metinde Jong/II/B yoksa rezerv aday bu metnin maçı değildir
+        return 0.0
+    return gecen / len(tk)
+
+
 def mac_ara(ev=None, dep=None, metin=None, tarih=None):
     """Dün…7 gün sonrası (+ görüntüdeki tarih) Maçkolik listelerinde maçı arar -> (satır dict, benzerlik) | (None, en iyi)."""
     bug = F.now().date()
@@ -147,19 +245,18 @@ def mac_ara(ev=None, dep=None, metin=None, tarih=None):
     for i, d in enumerate(dict.fromkeys(gunler)):
         for r in gun_listesi(d):
             try:
-                if C.HARIC.search(r[2] + " " + r[4] + " " + f"{r[36][1]} {r[36][3]}"):
+                if SS_HARIC.search(r[2] + " " + r[4] + " " + f"{r[36][1]} {r[36][3]}"):
                     continue
-                if tt is not None:
-                    def kapsar(ad):
-                        tk = [w for w in C.nk(ad).split() if len(w) >= 4 and w not in T.GENEL]
-                        return sum(1 for w in tk if w in tt or any(x.startswith(w) for x in tt)) / len(tk) if tk else 0.0
-                    sh, sa = kapsar(r[2]), kapsar(r[4])
+                if metin:
+                    if SS_GENC.search(metin):  # genç takım (U19 vb.) sorgusu: genç maçlar zaten hariç, A takıma düşmesin
+                        continue
+                    sh, sa = ss_kapsar(r[2], metin, tt), ss_kapsar(r[4], metin, tt)
                     if sh <= 0 or sa <= 0:
                         continue
                     s = 0.75 + 0.25 * (sh + sa) / 2
                 else:
-                    s = (C.benzer(ev, r[2]) + C.benzer(dep, r[4])) / 2
-                    s = max(s, (C.benzer(ev, r[4]) + C.benzer(dep, r[2])) / 2 - 0.05)
+                    s = (ss_benzer(ev, r[2]) + ss_benzer(dep, r[4])) / 2
+                    s = max(s, (ss_benzer(ev, r[4]) + ss_benzer(dep, r[2])) / 2 - 0.05)
                 s -= 0.01 * i          # eşitlikte öncelikli gün
                 if s > bs:
                     best, bs = r, s
