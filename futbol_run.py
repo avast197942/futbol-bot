@@ -434,6 +434,8 @@ def cmd_rapor():
     n, fails = F.ls_crawl()
     hist, names, rep = F.build_history()
     fx, err = ajan1_fikstur(days, names)
+    if not fx and err:
+        _sifir_mac_bildir("futbol_run rapor", err)
     idx, pri = ajan2_istatistik(hist, fx)
     res, per_day = ajan3_tavsiye(idx, pri, fx, top, kadro=(arg("--kadro", "1") != "0"))
     a4 = ajan4_sonuc(res)
@@ -627,6 +629,8 @@ def cmd_ucl(hedef=None):
     F.log(f"[UCL] hedef gün (TSİ): {iso}")
     fx, err = F.fixtures([d], ["UCL"])
     fx = [m for m in fx if m["lig"] == "UCL"]
+    if not fx and err:
+        _sifir_mac_bildir("futbol_run ucl", err)
     if not fx:
         F.log(f"[UCL] {iso} günü UEFA Şampiyonlar Ligi maçı yok; rapor üretilmedi, mesaj gönderilmedi." + (" (fikstür kaynağına ulaşılamadı olabilir)" if err else ""))
         return 0
@@ -1028,6 +1032,8 @@ def cmd_gunluk10():
     espn_keys = [k for k in G10_TIER if F.REF_SRC.get(k) == "espn" and F.REGK[k]["espn"]]
     d2 = d + timedelta(days=1); iso2 = d2.isoformat()
     fx, err = F.fixtures([d, d2], espn_keys)
+    if not fx and err:
+        _sifir_mac_bildir("futbol_run gunluk10", err)
     kaynak_not = ""
     if err:        # Livescore gün listesi alınamadı (erişim engeli): fikstür ESPN'den; takım adları Livescore adlarına eşlenir
         F.log(f"[Günlük10] Livescore {iso} gün listesine ulaşılamadı; fikstür ESPN'den alınıyor")
@@ -1186,7 +1192,14 @@ def cmd_sonuc():
     """Biten maçların tahminlerini gerçek İY/MS skorlarıyla karşılaştırır (tuttu/tutmadı), istatistik yazar, FUTBOL ANALİZ kanalına gönderir.
     --tur hafta|ucl|auto (varsayılan auto)  --yeniden (raporlanmış partiyi tekrar)  --parti H2026-11-20  --dry-run  --no-telegram"""
     dry, off = tg_modu()
-    return S.calistir(arg("--tur", "auto"), tg_send, dry=dry, yeniden=("--yeniden" in sys.argv), no_telegram=off, bid=arg("--parti"))
+    rc = S.calistir(arg("--tur", "auto"), tg_send, dry=dry, yeniden=("--yeniden" in sys.argv), no_telegram=off, bid=arg("--parti"))
+    try:    # FB-13: önceki gün/hafta sonunun gönderilmemiş canlı sonuç karnesi (CANLI, IY15, MS25 + SONUC özeti); hata ana akışı bozmaz
+        import futbol_canli as C
+        if not off or dry:
+            C.sabah_canli_karne(dry=dry, no_tg=off)
+    except Exception as e:
+        F.log(f"[Sonuç] canlı sonuç karnesi gönderilemedi: {type(e).__name__}")
+    return rc
 
 
 def cmd_deneme():
@@ -1258,8 +1271,31 @@ def cmd_derin():
     F.log(f"derin geçmiş: {n} çağrı yapıldı (kaldığı yerden devam eder)")
 
 
-if __name__ == "__main__":
+def _sifir_mac_bildir(gorev, err):
+    """FB-13: fikstür kaynağı alınamadığı için beklenmedik şekilde 0 maç döndüyse kısa hata bildirimi (akışı değiştirmez)."""
+    try:
+        import futbol_hedef as H
+        F.log(f"[{gorev}] fikstür kaynağına ulaşılamadı ve 0 maç döndü (alınamayan gün: {', '.join(map(str, err))})")
+        H.hata_bildir(gorev, f"veri kaynağına ulaşılamadı, 0 maç döndü (alınamayan gün: {', '.join(map(str, err))})", log_dosyasi="futbol.log")
+    except Exception:
+        pass
+
+
+def _cli():
     c = sys.argv[1] if len(sys.argv) > 1 else "rapor"
     if "--send-sample" in sys.argv:
         c = "ornek"
-    {"rapor": cmd_rapor, "ucl": cmd_ucl, "ornek": cmd_ornek, "sonuc": cmd_sonuc, "gunluk10": cmd_gunluk10, "kalibrasyon": cmd_kalibrasyon, "deneme": cmd_deneme, "veri": cmd_veri, "kapsam": cmd_kapsam, "derin": cmd_derin}.get(c, cmd_rapor)()
+    try:
+        return {"rapor": cmd_rapor, "ucl": cmd_ucl, "ornek": cmd_ornek, "sonuc": cmd_sonuc, "gunluk10": cmd_gunluk10, "kalibrasyon": cmd_kalibrasyon, "deneme": cmd_deneme, "veri": cmd_veri, "kapsam": cmd_kapsam, "derin": cmd_derin}.get(c, cmd_rapor)()
+    except Exception as e:
+        F.log(f"[{c}] beklenmeyen hata: {type(e).__name__}: {F.redact(str(e))[:200]}")
+        try:
+            import futbol_hedef as H
+            H.hata_bildir("futbol_sonuc" if c == "sonuc" else f"futbol_run {c}", e, log_dosyasi="futbol.log")
+        except Exception:
+            pass
+        raise
+
+
+if __name__ == "__main__":
+    sys.exit(_cli())

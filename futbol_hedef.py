@@ -572,3 +572,119 @@ def tg_indir(url, timeout=60, log=None, deneme=4):
                 log(f"telegram dosya indirme hatası {type(son).__name__}; {b:.0f} sn sonra yeniden denenecek ({i + 1}/{deneme - 1})")
             time.sleep(b)
     raise son
+
+
+# ------------------------------------------------------------------ sessiz hata bildirimi (FB-13)
+HATA_COOLDOWN_SN = 6 * 3600
+HATA_DAMGA = os.path.join(HOME, "state", "hata_bildirim.json")
+HATA_LOG = os.path.join(HOME, "logs", "hata_bildirim.log")
+
+
+def hata_temizle(s, n=160):
+    """Hata metninden token / anahtar / parola ve traceback'i ayıklar, tek satıra indirir."""
+    s = str(s or "")
+    if "Traceback" in s:
+        s = s.split("Traceback")[0] or "traceback"
+    try:
+        import futbol_lib as _F
+        s = _F.redact(s)
+    except Exception:
+        pass
+    s = re.sub(r"bot\d{5,}:[A-Za-z0-9_-]+", "bot<gizli>", s)
+    s = re.sub(r"\b\d{6,12}:[A-Za-z0-9_-]{20,}", "<gizli>", s)
+    s = re.sub(r"(?i)\b(token|parola|password|passwd|secret|api[_-]?key|anahtar|key|authorization|bearer)\b\s*[:=]?\s*\S+", r"\1=<gizli>", s)
+    for ad, v in list(os.environ.items()):
+        if len(v or "") > 8 and re.search(r"(?i)token|key|secret|pass|auth|webhook", ad):
+            s = s.replace(v, "<gizli>")
+    s = re.sub(r"-?\d{9,}", "<no>", s)          # sohbet kimlikleri
+    s = " ".join(s.split())
+    return s[:n]
+
+
+def _hata_hedef():
+    """-> (chat_id, thread_id|None, açıklama) ya da None (yalnızca log)."""
+    c = _env("FUTBOL_HATA_CHAT_ID")
+    if c:
+        return c, None, "FUTBOL_HATA_CHAT_ID"
+    d = _yukle()
+    f = forum()
+    for ad in ("HATA", "ADMIN"):
+        v = _env("FUTBOL_CHAT_" + ad) or str((d.get("hedef") or {}).get(ad) or "")
+        if v:
+            return v, None, ad
+        if f and ad in f["konu"]:
+            return str(f["chat"]), f["konu"][ad], ad
+    if f and "SONUC" in f["konu"]:
+        return str(f["chat"]), f["konu"]["SONUC"], "SONUC"
+    return None
+
+
+def hata_bildir(gorev, hata, log_dosyasi=None, simdi=None, gonder=None):
+    """Zamanlanmış görev hatasını kısa tek satırla bildirir. Aynı görev + aynı hata 6 saat içinde tekrar bildirilmez.
+    Hedef: FUTBOL_HATA_CHAT_ID -> chat_haritasi HATA/ADMIN -> yalnızca yöneticiye açık SONUC konusu. Her durumda logs/hata_bildirim.log.
+    -> 'gonderildi' | 'cooldown' | 'hedef yok' | 'gonderilemedi' | 'kapali'"""
+    try:
+        from datetime import datetime
+        t = simdi or time.time()
+        if isinstance(hata, BaseException):
+            ozet = f"{type(hata).__name__}: {hata_temizle(str(hata))}"
+        else:
+            ozet = hata_temizle(hata)
+        gorev = hata_temizle(gorev, 60)
+        logd = log_dosyasi or "futbol.log"
+        try:
+            from zoneinfo import ZoneInfo
+            zaman = datetime.fromtimestamp(t, ZoneInfo("Europe/Istanbul"))
+        except Exception:
+            zaman = datetime.fromtimestamp(t)
+        satir = f"⚠️ {gorev} · {zaman:%d.%m.%Y %H:%M} TSİ · {ozet} · log: {logd}"
+        try:
+            os.makedirs(os.path.dirname(HATA_LOG), exist_ok=True)
+            with open(HATA_LOG, "a", encoding="utf-8") as fh:
+                fh.write(f"[{zaman:%Y-%m-%d %H:%M:%S} TSİ] {satir}\n")
+        except Exception:
+            pass
+        anahtar = gorev + "|" + re.sub(r"\d+", "#", ozet)[:120]
+        try:
+            damga = json.load(open(HATA_DAMGA, encoding="utf-8"))
+            if not isinstance(damga, dict):
+                damga = {}
+        except Exception:
+            damga = {}
+        onceki = damga.get(anahtar)
+        if isinstance(onceki, (int, float)) and 0 <= t - onceki < HATA_COOLDOWN_SN:
+            return "cooldown"
+        if gonder is None and (os.environ.get("FUTBOL_TELEGRAM", "1") == "0" or "--dry-run" in __import__("sys").argv or "--no-telegram" in __import__("sys").argv):
+            return "kapali"
+        tok = _env("FUTBOL_TELEGRAM_BOT_TOKEN")
+        hedef = _hata_hedef()
+        if not hedef or (gonder is None and not tok):
+            return "hedef yok"
+        chat, thread, _ad = hedef
+        ok = False
+        try:
+            if gonder is not None:
+                ok = bool(gonder(chat, thread, satir))
+            else:
+                govde = {"chat_id": chat, "text": satir[:500], "disable_web_page_preview": "true"}
+                if thread:
+                    govde["message_thread_id"] = thread
+                r = tg_istek(f"https://api.telegram.org/bot{tok}/sendMessage", urllib.parse.urlencode(govde).encode(), timeout=20,
+                             chat=chat, hiz=True)
+                ok = bool(r.get("ok"))
+        except Exception:
+            ok = False
+        if ok:
+            damga = {k: v for k, v in damga.items() if isinstance(v, (int, float)) and t - v < 7 * 86400}
+            damga[anahtar] = t
+            try:
+                os.makedirs(os.path.dirname(HATA_DAMGA), exist_ok=True)
+                tmp = HATA_DAMGA + ".tmp"
+                json.dump(damga, open(tmp, "w", encoding="utf-8"))
+                os.replace(tmp, HATA_DAMGA)
+            except Exception:
+                pass
+            return "gonderildi"
+        return "gonderilemedi"
+    except Exception:
+        return "gonderilemedi"

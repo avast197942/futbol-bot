@@ -139,3 +139,27 @@ Gönderim sırası: önce 🔴 Canlı Tahmin konusuna İ.Y 0.5 ÜST, sonra IY15,
 ```
 python3 tests/test_canli_altust.py
 ```
+
+### Canlı sonuç karnesi ve sessiz hata bildirimi (19.12.2026)
+
+**Canlı sonuç karnesi.** `state/canli_<gün>.json` içine yazılan canlı uyarılar gerçek sonuçla değerlendirilir (kurallar önceki `karne` ile aynıdır):
+
+- 🔴 Canlı Tahmin (CANLI): İ.Y 0.5 Üst = ilk yarı golü ≥ 1; 2. yarı 0.5 Üst = ikinci yarıda ≥ 1 gol.
+- ⚡ İ.Y 1.5 Alt/Üst (IY15): ÜST = ilk yarı toplamı ≥ 2, ALT = ilk yarı toplamı ≤ 1.
+- 🔥 2.5 Alt/Üst (MS25): ÜST = maç sonu toplamı ≥ 3, ALT = maç sonu toplamı ≤ 2.
+
+Sonuç önce Maçkolik canlı veriden (aynı gün, maç bitmişse), orada yoksa Livescore gün listesinden takım adıyla eşleştirilerek alınır; bulunamayan maç "sonuç yok" olur ve isabet oranına girmez. Her canlı konu kendi karnesini (tuttu / tutmadı / sonuç yok, isabet %, maç listesi), 📋 Günlük Sonuç Raporu (SONUC) konusu tüm canlı konuların tek mesajlık özetini alır.
+
+Gönderim:
+
+- `python3 futbol_canli.py karne --telegram [--gun YYYY-MM-DD] [--dry-run]`
+- Canlı tarama döngüsü (`dongu`) pencere bitişinde, o günün tüm uyarıları sonuçlandıysa.
+- Sabah sonuç çalışması (`futbol_run.py sonuc`): son 4 günün penceresi bitmiş ve henüz gönderilmemiş canlı günleri (önceki gün / hafta sonu) gönderilir. Pazar konularının sonuçları (İ.Y 0.5 ilk) gönderildikten sonra yapılır.
+
+Tekrar koruması: gönderilen konu, günün state dosyasında `karne_telegram.odalar` altına işaretlenir; aynı günün karnesi aynı konuya ikinci kez gitmez. Hiç sonuçlanmış (tuttu/tutmadı) canlı uyarı yoksa mesaj gönderilmez. Tahmin matematiği, olasılıklar ve eşikler değişmedi.
+
+**Sessiz hata bildirimi.** `futbol_run.py`, `futbol_run.py sonuc` ve `futbol_canli.py` yakalanmayan bir hatayla durursa, ayrıca `futbol_run.py rapor / gunluk10 / ucl` fikstür kaynağına ulaşamayıp 0 maç döndürürse `futbol_hedef.hata_bildir` kısa tek satırlık uyarı gönderir: görev, zaman (TSİ), hata türü/kısa mesajı ve log dosyası adı. Token, anahtar, parola, sohbet kimliği ve traceback yazılmaz. Hedef sırası: `FUTBOL_HATA_CHAT_ID` (isteğe bağlı, ör. özel sohbet) → `chat_haritasi.json` içindeki `HATA` / `ADMIN` hedefi → yalnızca yöneticiye açık SONUC konusu. Üye veya tahmin konularına gönderilmez; her bildirim `logs/hata_bildirim.log` dosyasına da yazılır. Aynı görev + aynı hata 6 saat içinde tekrar bildirilmez (`state/hata_bildirim.json`). Hata yine normal şekilde loglanır ve çıkış koduyla sonlanır.
+
+```
+python3 tests/test_canli_karne_ve_hata.py
+```

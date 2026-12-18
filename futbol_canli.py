@@ -15,7 +15,7 @@ Bu eşikler geçmiş canlı veriyle SINANMAMIŞTIR; gönderilen her uyarı state
 Kullanım:
   futbol_canli.py tara [--dry-run] [--no-telegram] [--zorla] [--hepsi]     tek tarama (--zorla: saat/gün sınırı yok; --hepsi: tüm adayları yazdır)
   futbol_canli.py dongu [--dry-run] [--no-telegram]                       15:00-02:00 hafta sonu döngüsü (3 dk); tek kopya (kilit)
-  futbol_canli.py karne [--gun 2026-11-21]                                gönderilen uyarıların sonucu (tuttu/tutmadı)
+  futbol_canli.py karne [--gun 2026-11-21] [--telegram] [--dry-run]        gönderilen uyarıların sonucu (tuttu/tutmadı); --telegram: canlı konulara karne
 """
 import json, math, os, re, socket, sys, time, difflib, urllib.parse, urllib.request
 from datetime import datetime, timedelta
@@ -742,39 +742,317 @@ def tara(dry=False, no_tg=False, zorla=False, hepsi=False):
     return 0
 
 
-def karne(gun=None):
-    """Gönderilen uyarıların sonucu: Maçkolik canlı veride (aynı gün) maç bittiyse İY skoru / MS skoru ile."""
+def karne(gun=None, telegram=False, dry=False, no_tg=False):
+    """Gönderilen uyarıların sonucu: Maçkolik canlı veride (aynı gün) bitmiş maç, yoksa Livescore gün listesi ile İY / MS skoru.
+    telegram=True: CANLI, IY15, MS25 konularına kendi karnesi ve SONUC konusuna özet (gönderilmiş gün tekrar gönderilmez)."""
     t = now()
     gun = gun or (t - timedelta(hours=4)).strftime("%Y-%m-%d")
     st = F.jload(os.path.join(STATE_D, f"canli_{gun}.json"), {}) or {}
     u = st.get("uyarilar", [])
     if not u:
         print(f"{gun}: uyarı yok"); return 0
-    try:
-        mk = {r[0]: r for r in http(MK_LIVE, ref="https://arsiv.mackolik.com/").get("m", [])}
-    except Exception:
-        mk = {}
+    rows = karne_degerlendir(gun)
     say = {}
-    for x in u:
-        r = mk.get(x.get("mkid"))
-        sonuc = "veri yok"
-        if r and r[5] == 4 and re.fullmatch(r"\d+-\d+", r[7] or ""):
-            ih, ia = map(int, r[7].split("-")); mh, ma = int(r[12] or 0), int(r[13] or 0)
-            tur_ = x["tur"]
-            if tur_ == "iy05":
-                sonuc = "TUTTU" if ih + ia >= 1 else "TUTMADI"
-            elif tur_ in ("iy15üst", "iy15alt"):
-                sonuc = "TUTTU" if (ih + ia >= 2) == (tur_ == "iy15üst") else "TUTMADI"
-            elif tur_ in ("ms25üst", "ms25alt"):
-                sonuc = "TUTTU" if (mh + ma >= 3) == (tur_ == "ms25üst") else "TUTMADI"
-            else:
-                sonuc = "TUTTU" if (mh + ma) - (ih + ia) >= 1 else "TUTMADI"
+    for x, _o, sonuc, _sk in rows:
+        sonuc = "veri yok" if sonuc == "SONUÇ YOK" else sonuc
         k = (x["tur"], x["guven"]); say.setdefault(k, [0, 0, 0])
         say[k][0 if sonuc == "TUTTU" else 1 if sonuc == "TUTMADI" else 2] += 1
         print(f"{x['ts'][11:16]} {x['tur']:5} {x['guven']:6} p={x['p']:.2f} {x['hn']} - {x['an']} -> {sonuc}")
     for k, v in sorted(say.items()):
         print(f"{k[0]} {k[1]}: tuttu {v[0]}, tutmadı {v[1]}, sonuç yok {v[2]}")
+    if telegram:
+        canli_karne_gonder([gun], dry=dry, no_tg=no_tg)
     return 0
+
+# ------------------------------------------------------------------ canlı sonuç karnesi (FB-13)
+# Gönderilmiş canlı uyarıların (CANLI: İ.Y 0.5 / 2. yarı, IY15, MS25) gerçek sonuçla değerlendirilmesi ve Telegram karnesi.
+# Yalnızca SONUÇ değerlendirmesi ve raporlama; uyarı üretimi, olasılıklar ve eşikler değişmez.
+KARNE_ODALAR = ("CANLI", "IY15", "MS25")
+KARNE_BASLIK = {"CANLI": "🔴 Canlı Tahmin", "IY15": "⚡ İ.Y 1.5 Alt/Üst", "MS25": "🔥 2.5 Alt/Üst"}
+KARNE_ISARET = "karne_telegram"      # state/canli_<gün>.json içinde: {"odalar": {"CANLI": ts, ..., "SONUC": ts}}
+KARNE_GERI_GUN = 4                   # sabah kontrolünde geriye bakılan gün sayısı
+
+
+def uyari_odasi(tur):
+    t = str(tur or "").lower()
+    if t.startswith("iy15"):
+        return "IY15"
+    if t.startswith("ms25"):
+        return "MS25"
+    if t in ("iy05", "y2"):
+        return "CANLI"
+    return None
+
+
+def _tur_ad(tur):
+    t = str(tur or "").lower()
+    return {"iy05": "İY 0.5 Üst", "y2": "2. yarı 0.5 Üst", "iy15üst": "İY 1.5 Üst", "iy15alt": "İY 1.5 Alt",
+            "ms25üst": "MS 2.5 Üst", "ms25alt": "MS 2.5 Alt", "iy15ust": "İY 1.5 Üst", "ms25ust": "MS 2.5 Üst"}.get(t, t)
+
+
+def uyari_sonucu(x, sk):
+    """x: uyarı kaydı; sk: (İY ev, İY dep, MS ev, MS dep) ya da None. -> 'TUTTU' | 'TUTMADI' | 'SONUÇ YOK'.
+    Kurallar mevcut karne ile aynı: İY 0.5 Üst = İY gol >= 1; 2. yarı = 2. yarıda gol >= 1; İY 1.5 Üst/Alt = İY gol >= 2 / < 2;
+    MS 2.5 Üst/Alt = MS gol >= 3 / < 3."""
+    if not sk:
+        return "SONUÇ YOK"
+    ih, ia, mh, ma = sk
+    tur_ = str(x.get("tur") or "").lower().replace("ust", "üst")
+    if tur_ == "iy05":
+        if ih is None or ia is None:
+            return "SONUÇ YOK"
+        return "TUTTU" if ih + ia >= 1 else "TUTMADI"
+    if tur_ in ("iy15üst", "iy15alt"):
+        if ih is None or ia is None:
+            return "SONUÇ YOK"
+        return "TUTTU" if (ih + ia >= 2) == (tur_ == "iy15üst") else "TUTMADI"
+    if mh is None or ma is None:
+        return "SONUÇ YOK"
+    if tur_ in ("ms25üst", "ms25alt"):
+        return "TUTTU" if (mh + ma >= 3) == (tur_ == "ms25üst") else "TUTMADI"
+    if ih is None or ia is None:
+        return "SONUÇ YOK"
+    return "TUTTU" if (mh + ma) - (ih + ia) >= 1 else "TUTMADI"
+
+
+def _mk_bitmis():
+    """Maçkolik canlı veri (aynı gün): mkid -> bitmiş maç satırı."""
+    try:
+        return {r[0]: r for r in http(MK_LIVE, ref="https://arsiv.mackolik.com/").get("m", [])}
+    except Exception:
+        return {}
+
+
+def _mk_skor(x, mk):
+    r = mk.get(x.get("mkid")) if x.get("mkid") is not None else None
+    if not (r and len(r) > 13 and r[5] == 4 and re.fullmatch(r"\d+-\d+", r[7] or "")):
+        return None
+    try:
+        ih, ia = map(int, r[7].split("-"))
+        return ih, ia, int(r[12] or 0), int(r[13] or 0)
+    except Exception:
+        return None
+
+
+def _ls_parse(e):
+    """Livescore gün kaydı -> (İY, MS) ; futbol_sonuc.Sonuclar.parse ile aynı alan yorumu (tr = MS, trh = İY)."""
+    ps = e.get("ps") or ""
+    if ps not in ("FT", "AET", "AP"):
+        return None
+    try:
+        fh, fa = int(e["tr1"]), int(e["tr2"])
+    except Exception:
+        fh = fa = None
+    hh = ha = None
+    try:
+        if e.get("th1") is not None and e.get("th2") is not None:
+            hh, ha = int(e["th1"]), int(e["th2"])
+            if hh < 0 or ha < 0 or (ps == "FT" and fh is not None and (hh > fh or ha > fa)):
+                hh = ha = None
+    except Exception:
+        hh = ha = None
+    if ps != "FT":
+        fh = fa = None          # uzatma/penaltı: 90 dk MS doğrulanamaz
+    return (hh, ha, fh, fa)
+
+
+class _LsGunler:
+    def __init__(self):
+        self.c = {}
+
+    def gun(self, d):
+        if d not in self.c:
+            try:
+                self.c[d] = F.ls_day(d, force=(d >= F.now().date() - timedelta(days=3))) or []
+            except Exception:
+                self.c[d] = []
+        return self.c[d]
+
+
+def _ls_skor(x, gun, ls):
+    """Maçkolik canlı veride yoksa (ör. ertesi sabah) Livescore gün listesinden takım adıyla eşleştirir."""
+    try:
+        d0 = datetime.strptime(gun, "%Y-%m-%d").date()
+    except Exception:
+        return None
+    adlar_h = [x.get("hn"), x.get("ihn")]
+    adlar_a = [x.get("an"), x.get("ian")]
+    en, en_s = None, 0.0
+    for off in (0, -1, 1):
+        for e in ls.gun(d0 + timedelta(days=off)):
+            try:
+                sh = max(benzer(h, e["h"]) for h in adlar_h if h)
+                sa = max(benzer(a, e["a"]) for a in adlar_a if a)
+            except Exception:
+                continue
+            s = min(sh, sa)
+            if s >= 0.75 and s > en_s:
+                en, en_s = e, s
+        if en and off == 0:
+            break
+    return _ls_parse(en) if en else None
+
+
+def karne_degerlendir(gun, mk=None, ls=None):
+    """Günün canlı uyarılarını değerlendirir -> [(uyarı, oda, sonuç, skor|None)]."""
+    st = F.jload(os.path.join(STATE_D, f"canli_{gun}.json"), {}) or {}
+    u = [x for x in st.get("uyarilar", []) if uyari_odasi(x.get("tur"))]
+    if not u:
+        return []
+    mk = _mk_bitmis() if mk is None else mk
+    ls = ls or _LsGunler()
+    out = []
+    for x in u:
+        sk = _mk_skor(x, mk)
+        if sk is None:
+            sk = _ls_skor(x, gun, ls)
+        out.append((x, uyari_odasi(x.get("tur")), uyari_sonucu(x, sk), sk))
+    return out
+
+
+def _yuzde(t, n):
+    return f"%{t / n * 100:.0f}" if n else "veri yok"
+
+
+def _skor_s(oda, sk):
+    if not sk:
+        return "sonuç bulunamadı"
+    ih, ia, mh, ma = sk
+    iy = f"İY {ih}-{ia}" if ih is not None and ia is not None else "İY ?"
+    ms = f"MS {mh}-{ma}" if mh is not None and ma is not None else "MS ?"
+    return iy if oda == "IY15" else (ms if oda == "MS25" else f"{iy}, {ms}")
+
+
+def _gun_tr(gun):
+    try:
+        return datetime.strptime(gun, "%Y-%m-%d").strftime("%d.%m.%Y")
+    except Exception:
+        return gun
+
+
+def karne_oda_mesaji(gun, oda, rows):
+    """Bir canlı odanın kendi karnesi (kısa Türkçe liste) ya da o odada uyarı yoksa None."""
+    rs = [r for r in rows if r[1] == oda]
+    if not rs:
+        return None
+    tut = [r for r in rs if r[2] == "TUTTU"]; tutmaz = [r for r in rs if r[2] == "TUTMADI"]; yok = [r for r in rs if r[2] == "SONUÇ YOK"]
+    L = [f"{KARNE_BASLIK[oda]} — canlı sonuç karnesi", f"{_gun_tr(gun)} canlı uyarıları", ""]
+    for bas, lst, im in (("Tuttu", tut, "✅"), ("Tutmadı", tutmaz, "❌"), ("Sonuç yok", yok, "⚪")):
+        if not lst:
+            continue
+        L.append(f"{im} {bas} ({len(lst)}):")
+        for x, _o, _s, sk in sorted(lst, key=lambda r: str(r[0].get("ts", ""))):
+            saat = str(x.get("ts", ""))[11:16]
+            L.append(f"  {saat} {x.get('hn')} - {x.get('an')} — {_tur_ad(x.get('tur'))} ({_skor_s(oda, sk)})".strip())
+    L.append("")
+    L.append(f"📈 İsabet: {len(tut)}/{len(tut) + len(tutmaz)} ({_yuzde(len(tut), len(tut) + len(tutmaz))})"
+             + (f", {len(yok)} sonuç yok" if yok else ""))
+    L.append("")
+    L.append(F.NOT if hasattr(F, "NOT") else "Bahis tavsiyesi değildir.")
+    m = "\n".join(L)
+    return m if len(m) <= 4000 else m[:3950] + "\n…"
+
+
+def karne_ozet_mesaji(gunler_rows):
+    """SONUC odası için tüm canlı odaların tek mesajlık özeti. gunler_rows: [(gun, rows)]."""
+    L = ["📋 Canlı odalar — sonuç özeti"]
+    var = False
+    for gun, rows in gunler_rows:
+        satirlar = []
+        for oda in KARNE_ODALAR:
+            rs = [r for r in rows if r[1] == oda]
+            if not rs:
+                continue
+            t = sum(r[2] == "TUTTU" for r in rs); f_ = sum(r[2] == "TUTMADI" for r in rs); y = sum(r[2] == "SONUÇ YOK" for r in rs)
+            satirlar.append(f"  {KARNE_BASLIK[oda]}: tuttu {t}, tutmadı {f_}, sonuç yok {y} · isabet {_yuzde(t, t + f_)}")
+        if satirlar:
+            var = True
+            L.append(f"{_gun_tr(gun)}:")
+            L += satirlar
+    return "\n".join(L) if var else None
+
+
+def _isaret(gun):
+    st = F.jload(os.path.join(STATE_D, f"canli_{gun}.json"), {}) or {}
+    return (st.get(KARNE_ISARET) or {}).get("odalar") or {}
+
+
+def _isaretle(gun, odalar, t):
+    sp = os.path.join(STATE_D, f"canli_{gun}.json")
+    st = F.jload(sp, {}) or {}
+    k = st.setdefault(KARNE_ISARET, {}).setdefault("odalar", {})
+    for o in odalar:
+        k[o] = t.isoformat(timespec="seconds")
+    F.jsave(sp, st)
+
+
+def canli_karne_gonder(gunler, dry=False, no_tg=False, yeniden=False, mk=None, ls=None, gonder=None):
+    """Canlı karneyi CANLI, IY15, MS25 ve özet olarak SONUC konusuna gönderir; gönderilen oda gün bazında işaretlenir (tekrar yok).
+    Hiç sonuçlanmış (tuttu/tutmadı) uyarı yoksa hiçbir şey gönderilmez. -> gönderilen (gün, oda) listesi."""
+    import futbol_hedef as H
+    gonder = gonder or (lambda metin, hedef: tg_gonder(metin, dry=dry or no_tg, hedef=hedef))
+    if isinstance(gunler, str):
+        gunler = [gunler]
+    t = now()
+    giden, ozet_gunler, ozet_bekleyen = [], [], []
+    ls = ls or _LsGunler()
+    for gun in gunler:
+        rows = karne_degerlendir(gun, mk=mk, ls=ls)
+        if not rows or not any(r[2] in ("TUTTU", "TUTMADI") for r in rows):
+            log(f"[Canlı karne] {gun}: sonuçlanmış canlı uyarı yok; gönderilmedi")
+            continue
+        yapildi = {} if yeniden else _isaret(gun)
+        for oda in KARNE_ODALAR:
+            if oda in yapildi:
+                continue
+            m = karne_oda_mesaji(gun, oda, rows)
+            if not m:
+                continue
+            if oda != "CANLI" and H.forum() and H.konu(oda) is None:
+                log(f"[Canlı karne] {oda} konusu forumda yok; atlandı")
+                continue
+            try:
+                if gonder(m, oda):
+                    giden.append((gun, oda))
+                    if not dry and not no_tg:
+                        _isaretle(gun, [oda], t)
+            except Exception as e:
+                log(f"[Canlı karne] {oda} gönderilemedi: {type(e).__name__}")
+        if "SONUC" not in yapildi:
+            ozet_bekleyen.append(gun)
+        ozet_gunler.append((gun, rows))
+    if ozet_bekleyen and (H.konu("SONUC") is not None):
+        oz = karne_ozet_mesaji([(g, r) for g, r in ozet_gunler if g in ozet_bekleyen])
+        if oz:
+            try:
+                if gonder(oz, "SONUC"):
+                    if not dry and not no_tg:
+                        for g in ozet_bekleyen:
+                            _isaretle(g, ["SONUC"], t)
+                    giden += [(g, "SONUC") for g in ozet_bekleyen]
+            except Exception as e:
+                log(f"[Canlı karne] SONUC özeti gönderilemedi: {type(e).__name__}")
+    if giden:
+        log("[Canlı karne] gönderildi: " + ", ".join(f"{g}/{o}" for g, o in giden))
+    return giden
+
+
+def sabah_canli_karne(dry=False, no_tg=False):
+    """Sabah sonuç çalışmasında: son KARNE_GERI_GUN günün penceresi bitmiş, henüz gönderilmemiş canlı günlerini gönderir."""
+    t = now()
+    gunler = []
+    for k in range(KARNE_GERI_GUN, 0, -1):
+        d = (t - timedelta(days=k)).date()
+        # pencere d günü 15:00'te başlar, ertesi gün 02:00'de biter; bitişten sonra değerlendirilir
+        bitis = datetime.combine(d + timedelta(days=1), datetime.min.time()).replace(hour=2, tzinfo=t.tzinfo)
+        if t < bitis:
+            continue
+        gun = d.isoformat()
+        if os.path.exists(os.path.join(STATE_D, f"canli_{gun}.json")):
+            gunler.append(gun)
+    if not gunler:
+        return []
+    return canli_karne_gonder(gunler, dry=dry, no_tg=no_tg)
 
 
 def kilit():
@@ -808,6 +1086,16 @@ def dongu(dry=False, no_tg=False):
             break
         time.sleep(ARALIK_SN)
     log("canlı tarama döngüsü bitti")
+    if not no_tg:
+        try:    # pencere bitişinde canlı sonuç karnesi (yalnızca tüm uyarılar sonuçlandıysa; eksik varsa sabah sonuç çalışması gönderir)
+            gun = (now() - timedelta(hours=4)).strftime("%Y-%m-%d")
+            rows = karne_degerlendir(gun)
+            if rows and all(r[2] in ("TUTTU", "TUTMADI") for r in rows):
+                canli_karne_gonder([gun], dry=dry, no_tg=no_tg)
+            elif rows:
+                log("[Canlı karne] bazı uyarıların sonucu henüz yok; karne sabah sonuç çalışmasında gönderilecek")
+        except Exception as e:
+            log("[Canlı karne] gönderilemedi: " + type(e).__name__)
     return 0
 
 
@@ -820,11 +1108,20 @@ def main(a):
     if cmd == "dongu":
         return dongu(dry=dry, no_tg=no_tg)
     if cmd == "karne":
-        return karne(a[a.index("--gun") + 1] if "--gun" in a else None)
+        return karne(a[a.index("--gun") + 1] if "--gun" in a else None, telegram="--telegram" in a, dry=dry, no_tg=no_tg)
     if cmd == "onu":
         st = mac_onu_guncelle(zorla=True); print(len(st.get("ev", {})), "maç önü kayıt"); return 0
     print(__doc__); return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as e:
+        log(f"beklenmeyen hata: {type(e).__name__}: {F.redact(str(e))[:150]}")
+        try:
+            import futbol_hedef as H
+            H.hata_bildir("futbol_canli " + (sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "dongu"), e, log_dosyasi="futbol_canli.log")
+        except Exception:
+            pass
+        sys.exit(1)
