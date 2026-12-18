@@ -220,26 +220,39 @@ def uyari_kur(tok, ad, chat_id, log=print):
 
 
 # ------------------------------------------------------------------ otomatik temizlik (UYE hariç tüm hedef kanallar/konular; UYE grubu/konusu ve sabit uyarı hariç)
+# FB-10: 📅 Günlük Maç Tahminleri (GUNLUK) mesajları 24 saat, diğer bot konularının mesajları (pazar konuları, canlı konular, SONUC, SS) 72 saat kalır.
 GUNLUK_LOG = os.path.join(HOME, "state", "kanal_mesajlari.jsonl")
-TEMIZ_SN = 47 * 3600          # Telegram deleteMessage 48 saatten eski mesajlarda çalışmaz
+TEMIZ_SN = 47 * 3600          # (eski 47 saatlik kural; geriye uyum için durur)
+TEMIZ_GUNLUK_SN = 24 * 3600   # GUNLUK konusu: 24 saat
+TEMIZ_DIGER_SN = 72 * 3600    # diğer konular: 72 saat
+TEMIZ_ESKI_KAYIT_SN = 72 * 3600   # konusu bilinmeyen eski kayıtlar (ad alanı yok): diğer konular erken silinmesin diye 72 saat
 KANALLAR = ("GUNLUK", "IY05", "IYKORNER", "IYMS", "MS", "KG", "CANLI", "SONUC", "SS", "IY15", "MS25")
 
 
+def temiz_suresi(ad):
+    """Bir kaydın silinmeden önce kalacağı süre (sn)."""
+    if not ad:
+        return TEMIZ_ESKI_KAYIT_SN
+    return TEMIZ_GUNLUK_SN if ad == "GUNLUK" else TEMIZ_DIGER_SN
+
+
 def mesaj_kaydet(ad, chat_id, message_id):
-    """Bot bu kanallardan birine mesaj gönderince çağrılır (kanal tanımlı olmalı; UYE ve eski kanal kaydedilmez)."""
+    """Bot bu kanallardan birine mesaj gönderince çağrılır (kanal tanımlı olmalı; UYE ve eski kanal kaydedilmez). Konu adı (ad) saklanır."""
     if ad not in KANALLAR or not message_id or not ayarli_mi(ad):
         return
     try:
         import time
         os.makedirs(os.path.dirname(GUNLUK_LOG), exist_ok=True)
         with open(GUNLUK_LOG, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"chat": chat_id, "mid": message_id, "ts": int(time.time())}) + "\n")
+            f.write(json.dumps({"chat": chat_id, "mid": message_id, "ts": int(time.time()), "ad": ad}) + "\n")
     except Exception:
         pass
 
 
-def temizle(tok, log=print):
-    """47 saati dolan kanal mesajlarını siler. Sabit yasal uyarı ve üye grubu asla silinmez. Döndürür: silinen sayısı."""
+def temizle(tok, log=print, simdi=None):
+    """Süresi dolan bot mesajlarını siler: GUNLUK 24 saat, diğer konular 72 saat, konusu bilinmeyen eski kayıtlar 72 saat.
+    Sabit yasal uyarı ve üye grubu asla silinmez. Silinemeyen (zaten silinmiş / silinemez) mesajın kaydı bırakılır, tekrar denenmez;
+    ağ hatası ve 429'da kayıt kalır, sonraki turda yeniden denenir. Döndürür: silinen sayısı."""
     import time
     try:
         satirlar = open(GUNLUK_LOG, encoding="utf-8").read().splitlines()
@@ -249,30 +262,40 @@ def temizle(tok, log=print):
     korunan = {(str(c), (v or {}).get("mid")) for c, v in (d.get("uyari") or {}).items()}
     korunan |= {(str((d.get("forum") or {}).get("chat")), v) for v in (d.get("forum_sabit") or {}).values()}
     izinli = {str(chat(a)) for a in KANALLAR if ayarli_mi(a)}
-    simdi = time.time(); kalan = []; silinen = 0
+    uye = {str(chat("UYE"))} if ayarli_mi("UYE") and str(chat("UYE")) not in izinli else set()
+    simdi = time.time() if simdi is None else simdi; kalan = []; silinen = 0; dur = False
     for s in satirlar:
         try:
             k = json.loads(s)
         except Exception:
             continue
-        if (str(k["chat"]), k["mid"]) in korunan or str(k["chat"]) not in izinli:
+        ad = k.get("ad")
+        if ad == "UYE" or (str(k["chat"]), k["mid"]) in korunan or str(k["chat"]) in uye:
+            continue                     # sabit uyarı / üye sohbeti: silinmez, izlemeden çıkar
+        if str(k["chat"]) not in izinli:
             continue
-        if simdi - k["ts"] < TEMIZ_SN:
+        if dur or simdi - k["ts"] < temiz_suresi(ad):
             kalan.append(s); continue
-        if simdi - k["ts"] > 47.9 * 3600:         # silinemeyecek kadar eski: kaydı bırak
-            continue
-        r = _api(tok, "deleteMessage", chat_id=k["chat"], message_id=k["mid"])
-        if r.get("ok") or "not found" in str(r.get("description", "")).lower():
+        try:
+            r = _api(tok, "deleteMessage", chat_id=k["chat"], message_id=k["mid"])
+        except Exception as e:
+            r = {"ok": False, "error_code": 0, "description": type(e).__name__}
+        acik = str(r.get("description", "")).lower()
+        if r.get("ok"):
             silinen += 1
         elif r.get("error_code") == 429:
-            kalan.append(s); break
+            kalan.append(s); dur = True
+        elif r.get("error_code") in (0, None) or (isinstance(r.get("error_code"), int) and r.get("error_code") >= 500):
+            kalan.append(s)              # geçici ağ/sunucu hatası: sonra yeniden dene
+        elif "not found" in acik or "can't be deleted" in acik or "can not be deleted" in acik or "message_id_invalid" in acik:
+            pass                         # zaten silinmiş / silinemiyor: kaydı bırak
         else:
             log(f"silinemedi ({k['chat']}/{k['mid']}): {r.get('error_code')} {str(r.get('description'))[:60]}")
     tmp = GUNLUK_LOG + ".tmp"
     open(tmp, "w", encoding="utf-8").write("".join(x + "\n" for x in kalan))
     os.replace(tmp, GUNLUK_LOG)
     if silinen:
-        log(f"temizlik: {silinen} eski kanal mesajı silindi")
+        log(f"temizlik: {silinen} eski kanal/konu mesajı silindi")
     return silinen
 
 

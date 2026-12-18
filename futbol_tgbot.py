@@ -707,7 +707,7 @@ def main(argv):
     hata = 0
     son_temiz = 0; son_aday = 0
     while True:
-        if time.time() - son_temiz > 3600:        # saatte bir: 47 saati dolan kanal mesajlarını sil (üye grubu ve sabit uyarı hariç)
+        if time.time() - son_temiz > 3600:        # saatte bir: süresi dolan bot mesajlarını sil (GUNLUK 24 saat, diğer konular 72 saat; üye konusu ve sabit uyarı hariç)
             son_temiz = time.time()
             try:
                 H.temizle(b.tok, log=log)

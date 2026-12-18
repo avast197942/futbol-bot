@@ -523,6 +523,146 @@ def rapor_uret(st, bid, bitis):
     return "\n".join(M), T
 
 
+# ----------------------------------------------------------------------------- pazar konularına sonuç tutarlılığı (FB-10)
+# Her sonuç raporu (günlük liste her gün 10:45, hafta sonu Pazartesi, ŞL) sonrasında her pazar konusu yalnızca kendi pazarının
+# sonuçlarını alır. Mevcut değerlendirme kuralları (girdiler) kullanılır; hesap değişmez. İY korner gerçek sonucu hiçbir kaynakta
+# bulunmadığı için IYKORNER konusuna sonuç gönderilmez. Hafta sonu/ŞL kayıtlarında KG ve MS gol önerisi saklanmadığı için o partilerde
+# KG konusu atlanır, MS konusu yalnızca 1/X/2 gösterir.
+PAZAR_SONUC_SIRA = ("IY05", "IYMS", "MS", "KG")
+PAZAR_SONUC_BASLIK = {"IY05": "📊 İ.Y 0.5 Alt/Üst", "IYMS": "🎯 İlk Yarı MS (İY/MS)", "MS": "⚽ MS (Maç Sonucu)", "KG": "🤝 KG Var/Yok"}
+
+
+def _rapor_listesinde(b, rec):
+    """Hafta sonu / ŞL partisinde bu maç pazar konularına gönderilen listedeydi mi? (rapor_pazar_maclari ile aynı kural:
+    günün genel ilk top'u, istenen ülkelerden ilk top_ist, MS sonuç analizinde listelenen maçlar)."""
+    lb = b.get("liste_boyu") or {}
+    if rec.get("iy05_genel") or rec.get("iy05_istenen"):
+        return True
+    if lb.get("iy05") and rec.get("sira") and rec["sira"] <= lb["iy05"]:
+        return True
+    return bool(rec.get("ms"))
+
+
+def _vurus(et, top):
+    hat, yon = et.split()
+    return (top > float(hat)) if yon == "ÜST" else (top < float(hat))
+
+
+def pazar_sonuclari(b, ad):
+    """Partideki maçlar için bir pazarın sonuçları: [(rec, etiket, tuttu|None, ek)]."""
+    out = []
+    gunluk = b.get("tur") == "gunluk"
+    for rec in b["maclar"].values():
+        if not gunluk and not _rapor_listesinde(b, rec):
+            continue
+        g = gercek(rec)
+        if ad == "IY05":
+            if gunluk:
+                yon = rec.get("yon")
+                if not yon:
+                    continue
+            else:
+                if rec.get("p") is None:
+                    continue
+                yon = "ÜST" if rec["p"] >= 0.5 else "ALT"      # g10_yon ile aynı kural (konuda gösterilen yön)
+            out.append((rec, f"İY 0,5 {yon}", None if g["o05"] is None else g["o05"] == (yon == "ÜST"), f"gerçek İY {skor_iy(g)}"))
+        elif ad == "KG":
+            et = rec.get("kg_oneri")
+            if not et:
+                continue
+            kgv = None if g["fh"] is None else (g["fh"] > 0 and g["fa"] > 0)
+            out.append((rec, et, None if kgv is None else kgv == (et == "KG VAR"), f"gerçek MS {skor_ms(g)}"))
+        elif ad == "MS":
+            if gunluk:
+                o = rec.get("ms_oneri")
+            else:
+                dd = rec.get("ms_dagilim") or {}
+                o = max("1X2", key=lambda x: dd.get(x, 0)) if dd else None
+            satirlar = []
+            if o:
+                satirlar.append((f"MS {o}", None if g["ms"] is None else g["ms"] == o, f"gerçek MS {skor_ms(g)}"))
+            if rec.get("msu_oneri"):
+                top = None if g["fh"] is None else g["fh"] + g["fa"]
+                satirlar.append((f"MS gol {rec['msu_oneri']}", None if top is None else _vurus(rec["msu_oneri"], top), f"gerçek MS {skor_ms(g)}"))
+            for et, hit, ek in satirlar:
+                out.append((rec, et, hit, ek))
+        elif ad == "IYMS":
+            if gunluk:
+                top3 = [c for c, _ in (rec.get("combo_top3") or [])] or ([rec["combo"]] if rec.get("combo") else [])
+            else:
+                top3 = [rec["combo"]] if rec.get("combo") else []
+            if not top3:
+                continue
+            ger = f"{g['iy']}/{g['ms']}" if g["iy"] and g["ms"] else None
+            if gunluk and len(top3) > 1:
+                et = "İY/MS " + " · ".join(top3[:3])
+                hit = None if ger is None else ger in top3[:3]
+                ek = f"gerçek İY/MS {ger or '?'}" + (" · 1. seçim" if ger is not None and ger == top3[0] else "")
+                out.append((rec, et, hit, ek, None if ger is None else ger == top3[0]))
+            else:
+                out.append((rec, f"İY/MS {top3[0]}", None if ger is None else ger == top3[0], f"gerçek İY/MS {ger or '?'}"))
+    return out
+
+
+def _oran_s(t, n):
+    return f"{t}/{n} (%{t / n * 100:.0f})" if n else "veri yok"
+
+
+def pazar_sonuc_mesaji(b, bid, ad):
+    """Bir pazar konusu için sonuç tutarlılığı mesajı (liste) ya da değerlendirilmiş tahmin yoksa None."""
+    rows = pazar_sonuclari(b, ad)
+    bilinen = [x for x in rows if x[2] is not None]
+    if not bilinen:
+        return None
+    gunler = sorted({r["tarih"] for r in b["maclar"].values()})
+    tur_ad = {"hafta": "Hafta sonu ligleri", "ucl": "UEFA Şampiyonlar Ligi", "gunluk": "Günlük liste"}.get(b["tur"], b["tur"])
+    L = [f"{PAZAR_SONUC_BASLIK[ad]} — sonuç tutarlılığı", f"{tur_ad} · " + ", ".join(gun_etiket(d) for d in gunler), ""]
+    tut = [x for x in rows if x[2] is True]; tutmaz = [x for x in rows if x[2] is False]; yok = [x for x in rows if x[2] is None]
+    def sat(x):
+        return f"{x[0].get('saat', '')} {mac(x[0])} — {x[1]} ({x[3]})".strip()
+    for bas, lst, im in (("Tutan", tut, "✅"), ("Tutmayan", tutmaz, "❌"), ("Sonuç yok", yok, "⚪")):
+        if lst:
+            L.append(f"{im} {bas} ({len(lst)}):")
+            L += ["  " + sat(x) for x in sorted(lst, key=lambda x: (x[0]["tarih"], x[0].get("saat", ""), x[0]["ev"]))]
+    L.append("")
+    L.append(f"📈 Tutarlılık: {_oran_s(len(tut), len(tut) + len(tutmaz))}" + (f", {len(yok)} sonuç yok" if yok else ""))
+    if ad == "IYMS" and any(len(x) > 4 for x in rows):
+        ilk = [x for x in rows if len(x) > 4 and x[4] is not None]
+        L.append(f"📈 1. seçim (en olası İY/MS) tutarlılığı: {_oran_s(sum(1 for x in ilk if x[4]), len(ilk))}")
+        L.append("Tutarlılık: gerçek İY/MS, gösterilen en olası 3 kombinasyonun içindeyse tuttu sayılır.")
+    if ad == "MS" and any(x[1].startswith("MS gol") for x in rows) and any(not x[1].startswith("MS gol") for x in rows):
+        for onek, nm in (("MS gol", "MS gol çizgisi"), ("MS ", "MS 1/X/2")):
+            alt = [x for x in rows if x[2] is not None and (x[1].startswith("MS gol") if onek == "MS gol" else not x[1].startswith("MS gol"))]
+            if alt:
+                L.append(f"  • {nm}: {_oran_s(sum(1 for x in alt if x[2]), len(alt))}")
+    L.append("")
+    L.append(F.NOT)
+    return "\n".join(L)
+
+
+def pazar_sonuc_gonder(b, bid, tg_send, dry=False):
+    """Pazar konularına kendi sonuç tutarlılıklarını gönderir. İ.Y 0.5 ilk; diğerleri ortak hız sınırıyla. Hatalar ana raporu bozmaz."""
+    import futbol_hedef as H
+    if not H.forum():
+        return []
+    giden = []
+    for ad in PAZAR_SONUC_SIRA:
+        try:
+            if H.konu(ad) is None:
+                continue
+            m = pazar_sonuc_mesaji(b, bid, ad)
+            if not m:
+                F.log(f"[Sonuç] {ad}: değerlendirilmiş tahmin yok; konu atlandı")
+                continue
+            if tg_send([m], dry=dry, hedef=ad):
+                giden.append(ad)
+        except Exception as e:
+            F.log(f"[Sonuç] {ad} konusuna sonuç tutarlılığı gönderilemedi: {type(e).__name__}")
+    if giden:
+        F.log(f"[Sonuç] pazar sonuç tutarlılığı gönderildi: {', '.join(giden)}")
+    return giden
+
+
 # ----------------------------------------------------------------------------- ana akış
 def hazir_partiler(st, tur, now, yeniden=False, bid=None):
     out = []
@@ -577,6 +717,10 @@ def calistir(tur, tg_send, dry=False, yeniden=False, no_telegram=False, bid=None
                     tg_send(T, dry=dry, hedef="SONUC")
             except Exception as e:
                 F.log(f"[Sonuç] SONUC konusuna gönderilemedi: {type(e).__name__}")
+            try:    # pazar konuları: her konu kendi pazarının sonuç tutarlılığını alır (İ.Y 0.5 ilk); hata ana raporu etkilemez
+                pazar_sonuc_gonder(b, p, tg_send, dry=dry)
+            except Exception as e:
+                F.log(f"[Sonuç] pazar sonuç tutarlılığı gönderilemedi: {type(e).__name__}")
         else:
             ok = True; F.log("Telegram: KAPALI (--no-telegram)")
         if not dry and ok:
