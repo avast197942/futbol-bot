@@ -95,7 +95,7 @@ Kaynak siteler (Maçkolik, FotMob, football-data, ESPN, iddaa ve diğerleri) de�
 ## Telegram hedefleri ve otomatik temizlik
 - `futbol_hedef.py`: dört hedef (CANLI, GUNLUK, SS kanalları; UYE grubu). Kimlik `FUTBOL_CHAT_<AD>` ortam değişkeninden ya da bot sohbete yönetici eklenince başlığa göre `state/chat_haritasi.json`'dan gelir; yoksa eski `FUTBOL_TELEGRAM_CHAT_ID`.
 - Bot yönetici olunca açıklamaya yasal uyarı yazılır ve uyarı mesajı en üste sabitlenir.
-- Üç kanala giden her mesaj `state/kanal_mesajlari.jsonl`'a yazılır; dinleyici saatte bir süresi dolanları siler: 📅 Günlük Maç Tahminleri konusu 24 saat, diğer konular (pazar konuları, canlı konular, sonuç, SS) 72 saat. Bot yönetici ve silme yetkili olduğu için 48 saatten eski mesajlar da silinebilir; konusu kayıtlı olmayan eski mesajlar 72 saatte silinir. Sabit uyarı ve üye konusu silinmez.
+- Üç kanala giden her mesaj `state/kanal_mesajlari.jsonl`'a yazılır; dinleyici saatte bir 47 saati dolanları siler (Telegram 48 saatten eskiyi silemez). Sabit uyarı ve üye grubu silinmez.
 
 ### Tek forum grubu (konular)
 **Kurulum adımları**
@@ -103,7 +103,7 @@ Kaynak siteler (Maçkolik, FotMob, football-data, ESPN, iddaa ve diğerleri) de�
 1. Telegram'da adında "futbol" geçen bir grup açın. Kanal olmaz: kanallarda Konular açılamaz ve bot kanalları forum adayı saymaz.
 2. Botu gruba ekleyin, grup ayarlarından Konular'ı açın; grup kendiliğinden süper gruba dönüşür.
 3. Botu yönetici yapın; "Konuları yönet" (`can_manage_topics`), mesaj silme ve sabitleme yetkileri açık olmalı. Eksik yetki `state/chat_haritasi.json` içindeki `forum_durum` alanına ve loga yazılır.
-4. Otomatik silme (auto-delete) kapalı olmalı; aksi halde sabitlenen yasal uyarılar silinir. Bot kendi mesajlarını kendisi temizler (Günlük Maç Tahminleri 24 saat, diğer konular 72 saat).
+4. Otomatik silme (auto-delete) kapalı olmalı; aksi halde sabitlenen yasal uyarılar silinir. Bot kendi mesajlarını 47 saatte zaten temizler.
 5. Gruba bir mesaj yazın ya da `forum_kur`'u elle çağırın. Telegram çok hızlı konu açmada 429 (retry after) verebilir; bot bir kez bekleyip o konuyu yeniden dener. Yine olmazsa kısmi ilerleme kaydedilir, sonraki çağrıda eksik konular açılır.
 
 Adında "futbol" geçen bir grup/süpergrup, Konular açık ve bot yönetici (konu yönetme, sabitleme, bilgi, silme yetkileriyle) olunca bot kendiliğinden on konu açar:
@@ -121,7 +121,7 @@ Adında "futbol" geçen bir grup/süpergrup, Konular açık ve bot yönetici (ko
 11. ⚡ İ.Y 1.5 Alt/Üst (IY15) — canlı tarama uyarıları
 12. 🔥 2.5 Alt/Üst (MS25) — canlı tarama uyarıları
 
-Üye SS ve Sohbet dışındaki konular yalnız yöneticiye açıktır; 💬 Üye SS ve Sohbet üyelere açıktır. Açıklamaya, her konuya ve gruba yasal uyarı yazılıp sabitlenir. Kimlikler `state/chat_haritasi.json` içindedir. Eksik koşul `forum_durum` alanına yazılır. Daha önce dört konuyla kurulmuş forumda eksik konular, gruptan bir sonraki mesaj/olay geldiğinde tamamlanır; eski "🔴 Canlı Maçlar" ve "📅 Günlük Maçlar" konuları yeniden adlandırılmaz, gerekirse elle silinebilir. Canlı, günlük ve SS listesi mesajları ilgili konuya gider; üye SS cevapları yalnızca son konuda verilir. Temizlik (Günlük Maç Tahminleri 24 saat, diğer konular 72 saat) Üye SS ve Sohbet dışındaki konulardaki bot mesajlarına uygulanır.
+Üye SS ve Sohbet dışındaki konular yalnız yöneticiye açıktır; 💬 Üye SS ve Sohbet üyelere açıktır. Açıklamaya, her konuya ve gruba yasal uyarı yazılıp sabitlenir. Kimlikler `state/chat_haritasi.json` içindedir. Eksik koşul `forum_durum` alanına yazılır. Daha önce dört konuyla kurulmuş forumda eksik konular, gruptan bir sonraki mesaj/olay geldiğinde tamamlanır; eski "🔴 Canlı Maçlar" ve "📅 Günlük Maçlar" konuları yeniden adlandırılmaz, gerekirse elle silinebilir. Canlı, günlük ve SS listesi mesajları ilgili konuya gider; üye SS cevapları yalnızca son konuda verilir. 47 saatlik temizlik Üye SS ve Sohbet dışındaki konulardaki bot mesajlarına uygulanır.
 
 Sabah sonuç raporu (günlük liste her gün 10:45, hafta sonu Pazartesi 12:00, ŞL 10:30) Günlük Maç Tahminleri ve Günlük Sonuç Raporu konularına gittikten sonra her pazar konusu kendi sonuç tutarlılığını alır (önce 📊 İ.Y 0.5, sonra 🎯 İlk Yarı MS, ⚽ MS, 🤝 KG; ortak hız sınırıyla). Her konuda tutan/tutmayan maçlar ve `tuttu/değerlendirilen (%isabet)` yazar; sonucu bilinen tahmini olmayan konu atlanır. 🚩 İ.Y Korner konusuna sonuç gönderilmez, çünkü ilk yarı korner sayısı hiçbir ücretsiz kaynakta yoktur. Hafta sonu/ŞL kayıtlarında KG önerisi saklanmadığı için o raporlarda KG konusu atlanır; MS konusunda yalnız 1/X/2 değerlendirilir (günlük listede 1/X/2 + MS gol çizgisi). Günlük listede İY/MS için gerçek İY/MS en olası 3 kombinasyonun içindeyse tuttu sayılır (1. seçim oranı ayrıca yazılır); hafta sonu/ŞL kayıtlarında yalnız 1. seçim saklanır.
 
