@@ -387,10 +387,11 @@ def tg_modu():
 
 def _tg_satir(i, r):
     L = F.REGK[r["lig"]]
+    xg_s = (r.get("xg") or {}).get("satir")
     return (f"{i}) {r['saat']} {mac_adi(r)}\n    {L['ulke']} {L['ad']} · İY 0,5 Üst {pct(r['p'])} · "
             f"ev {r['ev_o05']}/{r['n_ev']}, dep {r['dep_o05']}/{r['n_dep']} · güven {r['guven']}\n"
             f"    {s20_satir(r)} · İY gol ort. (at/ye) {s20_gol(r)}" + (f"\n    {KD.kadro_metin(r)}" if r.get("kadro") is not None else "")
-            + f"\n    {KR.satir(r.get('korner'))}")
+            + f"\n    {KR.satir(r.get('korner'))}" + (f"\n    {xg_s}" if xg_s else ""))
 
 
 def telegram_mesajlari(per_day, days, top, kapsam_satiri, com=None, com2=None, a4=None):
@@ -440,6 +441,12 @@ def cmd_rapor():
         F.log(f"[Korner] {KR.ekle([r for r in res if not r.get('yetersiz')])} maçta korner beklentisi hesaplandı")
     except Exception as e:
         F.log(f"[Korner] hesaplanamadı: {type(e).__name__}: {e}")
+    try:
+        import futbol_fotmob as FM
+        _xg_hedef = [r for d in dl for r in (per_day.get(d, [])[:top] + [x for x in per_day.get(d, []) if F.REGK[x["lig"]]["grup"] == "istenen"][:5])]
+        F.log(f"[xG] {FM.xg_ekle(_xg_hedef)}/{len(_xg_hedef)} maçta FotMob xG özeti alındı")
+    except Exception as e:
+        F.log(f"[xG] alınamadı: {type(e).__name__}: {e}")
     if arg("--kadro", "1") != "0":
         try:
             a4_kadro(a4, dl, 4)
@@ -635,6 +642,12 @@ def cmd_ucl(hedef=None):
         KR.ekle([r for r in res if not r.get("yetersiz")])
     except Exception as e:
         F.log(f"[Korner] hesaplanamadı: {type(e).__name__}: {e}")
+    try:
+        import futbol_fotmob as FM
+        _ucl_xg = per_day.get(iso, [])[:top]
+        F.log(f"[UCL xG] {FM.xg_ekle(_ucl_xg)}/{len(_ucl_xg)} maçta FotMob xG özeti alındı")
+    except Exception as e:
+        F.log(f"[UCL xG] alınamadı: {type(e).__name__}: {e}")
     if arg("--kadro", "1") != "0":
         try:
             a4_kadro(a4, [iso], 6)
@@ -832,10 +845,11 @@ def g10_satirlar(i, r, yon, py, uzun=False):
         ms_l = f"    Maç sonu sonucu (MS 1/X/2): {g10_dagilim(r['ms'])} → öneri: MS {so} ({pct(po)})"
     else:
         ms_l = "    Maç sonu sonucu (MS 1/X/2): veri yok"
+    xg_s = (r.get("xg") or {}).get("satir")
     return [f"{i}) {zaman} {mac_adi(r)}",
             f"    {L['ulke']} {L['ad']} · İY 0,5 {yon} {pct(py)} · güven {r['guven']}",
             ms_l, msu_satir(r), kg_satir(r), f"    {KR.satir(r.get('korner'))}",
-            f"    {s20_satir(r)}"] + ([f"    {KD.kadro_metin(r)}"] if r.get("kadro") is not None else []) + [
+            f"    {s20_satir(r)}"] + ([f"    {xg_s}"] if xg_s else []) + ([f"    {KD.kadro_metin(r)}"] if r.get("kadro") is not None else []) + [
             f"    Gerekçe: {g10_gerekce(r, yon)}"]
 
 
@@ -1066,6 +1080,11 @@ def cmd_gunluk10():
         F.log(f"[Günlük10] korner: {KR.ekle(sec)}/{len(sec)} maçta hesaplandı")
     except Exception as e:
         F.log(f"[Günlük10] korner hesaplanamadı: {type(e).__name__}: {e}")
+    try:
+        import futbol_fotmob as FM
+        F.log(f"[Günlük10] xG: {FM.xg_ekle(sec)}/{len(sec)} maçta alındı")
+    except Exception as e:
+        F.log(f"[Günlük10] xG alınamadı: {type(e).__name__}: {e}")
     ornek = "🧪 ÖRNEK (gönderilmedi)\n" if dry else ""
     if arg("--baslik"):
         ornek += arg("--baslik") + "\n"

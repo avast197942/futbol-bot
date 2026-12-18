@@ -523,13 +523,14 @@ def rapor_uret(st, bid, bitis):
     return "\n".join(M), T
 
 
-# ----------------------------------------------------------------------------- pazar konularına sonuç tutarlılığı (FB-10)
+# ----------------------------------------------------------------------------- pazar konularına sonuç tutarlılığı (FB-10 / FB-12)
 # Her sonuç raporu (günlük liste her gün 10:45, hafta sonu Pazartesi, ŞL) sonrasında her pazar konusu yalnızca kendi pazarının
-# sonuçlarını alır. Mevcut değerlendirme kuralları (girdiler) kullanılır; hesap değişmez. İY korner gerçek sonucu hiçbir kaynakta
-# bulunmadığı için IYKORNER konusuna sonuç gönderilmez. Hafta sonu/ŞL kayıtlarında KG ve MS gol önerisi saklanmadığı için o partilerde
-# KG konusu atlanır, MS konusu yalnızca 1/X/2 gösterir.
-PAZAR_SONUC_SIRA = ("IY05", "IYMS", "MS", "KG")
-PAZAR_SONUC_BASLIK = {"IY05": "📊 İ.Y 0.5 Alt/Üst", "IYMS": "🎯 İlk Yarı MS (İY/MS)", "MS": "⚽ MS (Maç Sonucu)", "KG": "🤝 KG Var/Yok"}
+# sonuçlarını alır. Mevcut değerlendirme kuralları (girdiler) kullanılır; hesap değişmez. IYKORNER konusu bitmiş maçların
+# FotMob 1. yarı korner verisiyle değerlendirilir (1H + 2H == FT doğrulamalı; veri yoksa sonuç yok sayılır).
+# Hafta sonu/ŞL kayıtlarında KG ve MS gol önerisi saklanmadığı için o partilerde KG konusu atlanır, MS konusu yalnızca 1/X/2 gösterir.
+PAZAR_SONUC_SIRA = ("IY05", "IYKORNER", "IYMS", "MS", "KG")
+PAZAR_SONUC_BASLIK = {"IY05": "📊 İ.Y 0.5 Alt/Üst", "IYKORNER": "🚩 İ.Y Korner Tahmini", "IYMS": "🎯 İlk Yarı MS (İY/MS)",
+                      "MS": "⚽ MS (Maç Sonucu)", "KG": "🤝 KG Var/Yok"}
 
 
 def _rapor_listesinde(b, rec):
@@ -546,6 +547,30 @@ def _rapor_listesinde(b, rec):
 def _vurus(et, top):
     hat, yon = et.split()
     return (top > float(hat)) if yon == "ÜST" else (top < float(hat))
+
+
+def iy_korner_gercek(rec):
+    """Bitmiş maçın 1. yarı toplam korneri (FotMob). -> (toplam, (ev_iy, dep_iy), kaynak) | (None, None, neden)"""
+    s = rec.get("sonuc") or {}
+    if s.get("fh") is None:
+        return None, None, "maç sonucu yok"
+    if s.get("iy_korner") is not None:
+        par = s.get("iy_korner_par")
+        return s["iy_korner"], tuple(par) if par else None, s.get("iy_korner_kaynak") or "FotMob"
+    try:
+        import futbol_fotmob as FM
+        res = FM.mac_iy_korner(rec["lig"], rec["ev"], rec["dep"], rec["tarih"])
+    except Exception as e:
+        return None, None, f"alınamadı ({type(e).__name__})"
+    if not res:
+        return None, None, "FotMob İY korner bulunamadı"
+    ev_k, dep_k = res
+    top = ev_k + dep_k
+    if isinstance(rec.get("sonuc"), dict):
+        rec["sonuc"]["iy_korner"] = top
+        rec["sonuc"]["iy_korner_par"] = [ev_k, dep_k]
+        rec["sonuc"]["iy_korner_kaynak"] = "FotMob"
+    return top, (ev_k, dep_k), "FotMob"
 
 
 def pazar_sonuclari(b, ad):
@@ -566,6 +591,14 @@ def pazar_sonuclari(b, ad):
                     continue
                 yon = "ÜST" if rec["p"] >= 0.5 else "ALT"      # g10_yon ile aynı kural (konuda gösterilen yön)
             out.append((rec, f"İY 0,5 {yon}", None if g["o05"] is None else g["o05"] == (yon == "ÜST"), f"gerçek İY {skor_iy(g)}"))
+        elif ad == "IYKORNER":
+            et = rec.get("kor_iy_oneri")
+            if not et or "pas" in et.lower():
+                continue
+            top, par, _ = iy_korner_gercek(rec)
+            hit = None if top is None else _vurus(et, top)
+            ek = f"gerçek İY korner {top} ({par[0]}-{par[1]})" if (top is not None and par) else (f"gerçek İY korner {top}" if top is not None else "gerçek İY korner ?")
+            out.append((rec, f"İY Korner {et}", hit, ek))
         elif ad == "KG":
             et = rec.get("kg_oneri")
             if not et:
