@@ -49,6 +49,7 @@ COMP_P = os.path.join(STATE_D, "iddaa_ligler.json")
 TG_CHAT_DEFAULT = ""  # yalnızca FUTBOL_TELEGRAM_CHAT_ID ortam değişkeni kullanılır
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 MK_LIVE = "https://vd.mackolik.com/livedata?group=0"
+MK_DATE = "https://vd.mackolik.com/livedata?date={}"
 MK_STATS = "https://arsiv.mackolik.com/AjaxHandlers/MatchHandler.aspx?command=rbStats&id={}"
 ID_LIVE = "https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=1&version=0"
 ID_PRE = "https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0"
@@ -815,16 +816,33 @@ def uyari_sonucu(x, sk):
     return "TUTTU" if (mh + ma) - (ih + ia) >= 1 else "TUTMADI"
 
 
-def _mk_bitmis():
-    """Maçkolik canlı veri (aynı gün): mkid -> bitmiş maç satırı."""
-    try:
-        return {r[0]: r for r in http(MK_LIVE, ref="https://arsiv.mackolik.com/").get("m", [])}
-    except Exception:
-        return {}
+def _mk_bitmis(gun=None):
+    """Maçkolik veri (aynı gün veya tarihli dd/mm/yyyy): mkid -> maç satırı.
+    Livescore Türkiye'de DPI ile kesilebildiğinden geçmiş gün karnesi önce Maçkolik tarihli kaynaktan beslenir."""
+    out = {}
+    urls = []
+    if gun:
+        try:
+            d0 = datetime.strptime(gun, "%Y-%m-%d").date()
+            urls.append(MK_DATE.format(d0.strftime("%d/%m/%Y")))
+            urls.append(MK_DATE.format((d0 + timedelta(days=1)).strftime("%d/%m/%Y")))
+            if d0 == now().date():
+                urls.append(MK_LIVE)
+        except Exception:
+            urls.append(MK_LIVE)
+    else:
+        urls.append(MK_LIVE)
+    for u in urls:
+        try:
+            for r in http(u, ref="https://arsiv.mackolik.com/").get("m", []):
+                if r and (r[0] not in out or (len(r) > 5 and r[5] == 4)):
+                    out[r[0]] = r
+        except Exception:
+            pass
+    return out
 
 
-def _mk_skor(x, mk):
-    r = mk.get(x.get("mkid")) if x.get("mkid") is not None else None
+def _mk_skor_satir(r):
     if not (r and len(r) > 13 and r[5] == 4 and re.fullmatch(r"\d+-\d+", r[7] or "")):
         return None
     try:
@@ -832,6 +850,28 @@ def _mk_skor(x, mk):
         return ih, ia, int(r[12] or 0), int(r[13] or 0)
     except Exception:
         return None
+
+
+def _mk_skor(x, mk):
+    r = mk.get(x.get("mkid")) if x.get("mkid") is not None else None
+    sk = _mk_skor_satir(r)
+    if sk is not None:
+        return sk
+    # mkid yoksa veya eşleşmediyse takım adıyla bitmiş Maçkolik satırlarından eşleştir
+    adlar_h = [h for h in (x.get("hn"), x.get("ihn")) if h]
+    adlar_a = [a for a in (x.get("an"), x.get("ian")) if a]
+    if not adlar_h or not adlar_a:
+        return None
+    en, en_s = None, 0.0
+    for row in mk.values():
+        if not (row and len(row) > 13 and row[5] == 4 and row[2] and row[4]):
+            continue
+        sh = max(benzer(h, row[2]) for h in adlar_h)
+        sa = max(benzer(a, row[4]) for a in adlar_a)
+        s = min(sh, sa)
+        if s >= 0.78 and s > en_s:
+            en, en_s = row, s
+    return _mk_skor_satir(en) if en else None
 
 
 def _ls_parse(e):
@@ -899,7 +939,7 @@ def karne_degerlendir(gun, mk=None, ls=None):
     u = [x for x in st.get("uyarilar", []) if uyari_odasi(x.get("tur"))]
     if not u:
         return []
-    mk = _mk_bitmis() if mk is None else mk
+    mk = _mk_bitmis(gun) if mk is None else mk
     ls = ls or _LsGunler()
     out = []
     for x in u:
@@ -936,21 +976,33 @@ def karne_oda_mesaji(gun, oda, rows):
     if not rs:
         return None
     tut = [r for r in rs if r[2] == "TUTTU"]; tutmaz = [r for r in rs if r[2] == "TUTMADI"]; yok = [r for r in rs if r[2] == "SONUÇ YOK"]
-    L = [f"{KARNE_BASLIK[oda]} — canlı sonuç karnesi", f"{_gun_tr(gun)} canlı uyarıları", ""]
+    isabet = (f"📈 İsabet: {len(tut)}/{len(tut) + len(tutmaz)} ({_yuzde(len(tut), len(tut) + len(tutmaz))})"
+              + (f", {len(yok)} sonuç yok" if yok else ""))
+    not_s = F.NOT if hasattr(F, "NOT") else "Bahis tavsiyesi değildir."
+    ust = [f"{KARNE_BASLIK[oda]} — canlı sonuç karnesi", f"{_gun_tr(gun)} canlı uyarıları", isabet, ""]
+    govde = []
     for bas, lst, im in (("Tuttu", tut, "✅"), ("Tutmadı", tutmaz, "❌"), ("Sonuç yok", yok, "⚪")):
         if not lst:
             continue
-        L.append(f"{im} {bas} ({len(lst)}):")
+        govde.append(f"{im} {bas} ({len(lst)}):")
         for x, _o, _s, sk in sorted(lst, key=lambda r: str(r[0].get("ts", ""))):
             saat = str(x.get("ts", ""))[11:16]
-            L.append(f"  {saat} {x.get('hn')} - {x.get('an')} — {_tur_ad(x.get('tur'))} ({_skor_s(oda, sk)})".strip())
-    L.append("")
-    L.append(f"📈 İsabet: {len(tut)}/{len(tut) + len(tutmaz)} ({_yuzde(len(tut), len(tut) + len(tutmaz))})"
-             + (f", {len(yok)} sonuç yok" if yok else ""))
-    L.append("")
-    L.append(F.NOT if hasattr(F, "NOT") else "Bahis tavsiyesi değildir.")
-    m = "\n".join(L)
-    return m if len(m) <= 4000 else m[:3950] + "\n…"
+            govde.append(f"  {saat} {x.get('hn')} - {x.get('an')} — {_tur_ad(x.get('tur'))} ({_skor_s(oda, sk)})".strip())
+    alt = ["", not_s]
+    tam = "\n".join(ust + govde + alt)
+    if len(tam) <= 4000:
+        return tam
+    # Çok fazla canlı uyarıda özet (isabet) ve dipnot korunur; yalnızca maç listesi temizce kısaltılır
+    butce = 4000 - len("\n".join(ust)) - len("\n".join(alt)) - 40
+    sec, top_uz = [], 0
+    for s in govde:
+        if top_uz + len(s) + 1 > butce:
+            break
+        sec.append(s); top_uz += len(s) + 1
+    kalan = len(govde) - len(sec)
+    if kalan > 0:
+        sec.append(f"… (+{kalan} satır daha)")
+    return "\n".join(ust + sec + alt)
 
 
 def karne_ozet_mesaji(gunler_rows):

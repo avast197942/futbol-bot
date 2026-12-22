@@ -189,6 +189,33 @@ class TestKarne(unittest.TestCase):
                 patch.object(sys, "argv", ["futbol_run.py", "sonuc", "--no-telegram"]), patch.object(C, "sabah_canli_karne") as g:
             R.cmd_sonuc(); g.assert_not_called()
 
+    def test_mk_bitmis_tarihli(self):
+        cagrilar = []
+        satir_a = mk_satir(101, "1-1", (2, 1)); satir_a[2], satir_a[4] = "Konyaspor", "Eyupspor"
+        def sahte_http(url, ref=None, **kw):
+            cagrilar.append(url)
+            return {"m": [satir_a]} if "19/12/2026" in url else {"m": []}
+        with patch.object(C, "http", sahte_http):
+            mk = C._mk_bitmis("2026-12-19")
+        self.assertTrue(any("date=19/12/2026" in u for u in cagrilar))
+        self.assertTrue(any("date=20/12/2026" in u for u in cagrilar))
+        self.assertIn(101, mk)
+        # Livescore boşken (DPI engeli) Maçkolik tarihli kaynaktan skor çözülür
+        gun_yaz("2026-12-19", [uyari("iy15üst", "Konyaspor", "Eyupspor", 101),
+                               uyari("ms25üst", "Konyaspor", "Eyupspor", None)])
+        with patch.object(C, "http", sahte_http):
+            rows = C.karne_degerlendir("2026-12-19", ls=self.ls)
+        self.assertEqual([(r[1], r[2]) for r in rows], [("IY15", "TUTTU"), ("MS25", "TUTTU")])
+
+    def test_uzun_karne_isabet_korunur(self):
+        rows = [(uyari("iy15alt", f"Takim Ev {i}", f"Takim Dep {i}", i), "IY15", "TUTTU" if i % 2 == 0 else "TUTMADI", (1, 0, 1, 0))
+                for i in range(250)]
+        m = C.karne_oda_mesaji("2026-12-19", "IY15", rows)
+        self.assertLessEqual(len(m), 4000)
+        self.assertIn("İsabet: 125/250 (%50)", m)
+        self.assertIn("satır daha", m)
+        self.assertIn(F.NOT, m)
+
     def test_karne_konsol_ve_telegram(self):
         with patch.object(C, "karne_degerlendir", return_value=[(uyari("iy15üst", "E", "F"), "IY15", "TUTTU", (1, 1, 1, 1))]), \
                 patch.object(C, "canli_karne_gonder") as g, patch("builtins.print"):
