@@ -125,6 +125,10 @@ Adında "futbol" geçen bir grup/süpergrup, Konular açık ve bot yönetici (ko
 
 Sabah sonuç raporu (günlük liste her gün 10:45, hafta sonu Pazartesi 12:00, ŞL 10:30) Günlük Maç Tahminleri ve Günlük Sonuç Raporu konularına gittikten sonra her pazar konusu kendi sonuç tutarlılığını alır (önce 📊 İ.Y 0.5, sonra 🚩 İ.Y Korner, 🎯 İlk Yarı MS, ⚽ MS, 🤝 KG; ortak hız sınırıyla). Her konuda tutan/tutmayan maçlar ve `tuttu/değerlendirilen (%isabet)` yazar; sonucu bilinen tahmini olmayan konu atlanır. 🚩 İ.Y Korner sonuçları FotMob maç sayfalarının 1. yarı korner verisinden (`futbol_fotmob.py`, `1H + 2H == FT` doğrulamalı) çekilir; desteklenen liglerde tahmin kartlarına ayrıca bilgi amaçlı sezonluk xG/xGA satırı (`📊 xG (FotMob)`) eklenir (tahmin matematiği değişmez). Hafta sonu/ŞL kayıtlarında KG önerisi saklanmadığı için o raporlarda KG konusu atlanır; MS konusunda yalnız 1/X/2 değerlendirilir (günlük listede 1/X/2 + MS gol çizgisi). Günlük listede İY/MS için gerçek İY/MS en olası 3 kombinasyonun içindeyse tuttu sayılır (1. seçim oranı ayrıca yazılır); hafta sonu/ŞL kayıtlarında yalnız 1. seçim saklanır.
 
+### Canlı tarama her gün (22.12.2026)
+
+Canlı tarama (futbol_canli.py dongu, Windows görevi Futbol Canli Tarama) artık yalnızca Cumartesi/Pazar değil, **hafta içi ve hafta sonu her gün** çalışır: her gün 11:00 TSİ'de başlar; 11:00–15:00 arasında maç önü oranları toplanır, 15:00'ten gece 02:00'ye kadar (gece yarısını geçen kısım önceki günün seansının devamıdır) canlı maçlar taranır ve 🔴 Canlı Tahmin (CANLI), ⚡ İ.Y 1.5 Alt/Üst (IY15) ve 🔥 2.5 Alt/Üst (MS25) konularına uyarı yazılır. Tahmin matematiği, olasılıklar ve eşikler değişmedi.
+
 ### Canlı İ.Y 1.5 ve MS 2.5 Alt/Üst (17.12.2026)
 
 Canlı tarama (`futbol_canli.py`), mevcut 🔴 Canlı Tahmin uyarılarına ek olarak iki yeni konuya uyarı yazar:

@@ -1,5 +1,5 @@
 @echo off
-rem Futbol canli tarama (hafta sonu 15:00-02:00, 3 dk arayla). Tek kopya (kilit). Kullanim: futbol_canli.cmd [dongu|tara --zorla --dry-run --hepsi|karne]
+rem Futbol canli tarama (her gün 11:00-02:00 (15:00-02:00 canlı tarama), 3 dk arayla). Tek kopya (kilit). Kullanim: futbol_canli.cmd [dongu|tara --zorla --dry-run --hepsi|karne]
 set PYTHONIOENCODING=utf-8
 set PYTHONUTF8=1
 set FUTBOL_HOME=%USERPROFILE%\kaya\futbol

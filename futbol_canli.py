@@ -1,5 +1,5 @@
 """⚽ Canlı maç tarayıcı (ücretsiz; Grok kotası 0; yalnızca standart kütüphane + futbol_lib yardımcıları).
-Cumartesi ve Pazar 15:00 TSİ'den sonra (gece 02:00'ye kadar) birkaç dakikada bir canlı maçları tarar ve eşiği geçenleri
+Hafta içi ve hafta sonu her gün 15:00 TSİ'den sonra (gece 02:00'ye kadar) birkaç dakikada bir canlı maçları tarar ve eşiği geçenleri
 FUTBOL ANALİZ kanalına AÇIKLAMASIZ tek satır olarak gönderir:
   (a) İlk yarı sürerken 0-0 olan maçlarda İY 0.5 ÜST adayı  (dk 18-32)
   (b) İlk yarısı 0-0 biten maçlarda 2. yarı 0.5 ÜST adayı  (devre arası veya dk 46-55, skor hâlâ 0-0)
@@ -14,7 +14,7 @@ doğrudan canlı orandan; yoksa maç önü orandan (yoksa lig ortalaması 2,7) d
 Bu eşikler geçmiş canlı veriyle SINANMAMIŞTIR; gönderilen her uyarı state'e yazılır, sonuçla ölçülecektir. Bahis tavsiyesi değildir.
 Kullanım:
   futbol_canli.py tara [--dry-run] [--no-telegram] [--zorla] [--hepsi]     tek tarama (--zorla: saat/gün sınırı yok; --hepsi: tüm adayları yazdır)
-  futbol_canli.py dongu [--dry-run] [--no-telegram]                       15:00-02:00 hafta sonu döngüsü (3 dk); tek kopya (kilit)
+  futbol_canli.py dongu [--dry-run] [--no-telegram]                       her gün 11:00-02:00 döngüsü (11:00-15:00 maç önü oran, 15:00-02:00 canlı tarama; 3 dk); tek kopya (kilit)
   futbol_canli.py karne [--gun 2026-11-21] [--telegram] [--dry-run]        gönderilen uyarıların sonucu (tuttu/tutmadı); --telegram: canlı konulara karne
 """
 import json, math, os, re, socket, sys, time, difflib, urllib.parse, urllib.request
@@ -94,13 +94,9 @@ def now():
 
 
 def aktif_mi(t):
-    """Cumartesi/Pazar 15:00 - 02:00 (gece yarısını geçen kısım dahil)."""
-    wd, h = t.weekday(), t.hour
-    if wd in (5, 6) and h >= 15:
-        return True
-    if wd in (6, 0) and h < 2:
-        return True
-    return False
+    """Her gün (hafta içi ve hafta sonu) 15:00 - 02:00 (gece yarısını geçen kısım dahil). FB-15: 22.12.2026."""
+    h = t.hour
+    return h >= 15 or h < 2
 
 
 # ------------------------------------------------------------------ yardımcılar
@@ -626,8 +622,8 @@ def state_yolu(t):
 def tara(dry=False, no_tg=False, zorla=False, hepsi=False):
     t = now()
     if not zorla and not aktif_mi(t):
-        # aktif değilken yalnızca maç önü oranlarını önceden topla (hafta sonu 12:00-15:00)
-        if t.weekday() in (5, 6) and t.hour >= 11:
+        # aktif değilken yalnızca maç önü oranlarını önceden topla (her gün 11:00-15:00)
+        if t.hour >= 11:
             mac_onu_guncelle()
         return 0
     pre = mac_onu_guncelle()
@@ -1124,18 +1120,16 @@ def dongu(dry=False, no_tg=False):
     bitis = now() + timedelta(hours=16)
     while now() < bitis:
         t = now()
-        if t.weekday() == 0 and t.hour >= 2:
-            break
-        if t.weekday() not in (5, 6, 0):
-            break
+        if 2 <= t.hour < 11:
+            break   # FB-15: her gün; gece 02:00 - 11:00 arası döngü yok
         try:
             tara(dry=dry, no_tg=no_tg)
         except Exception as e:
             log("tarama hatası " + type(e).__name__ + " " + str(e)[:150])
         # gece 02:00'den sonra çık
         t = now()
-        if t.hour >= 2 and t.hour < 11 and t.weekday() in (6, 0):
-            break
+        if 2 <= t.hour < 11:
+            break   # gece 02:00'den sonra çık
         time.sleep(ARALIK_SN)
     log("canlı tarama döngüsü bitti")
     if not no_tg:
