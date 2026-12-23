@@ -334,7 +334,7 @@ _L("POR1", "Primeira Liga", "Portekiz", "Portugal", ["Primeira Liga"], "P1", "po
 _L("POR2", "Liga Portugal 2", "Portekiz", "Portugal", ["Liga Portugal 2"], None, None, 185)
 _L("TUR1", "Süper Lig", "Türkiye", "Turkiye", ["Süper Lig", "Super Lig"], "T1", "tur.1", 71)
 _L("TUR2", "1. Lig", "Türkiye", "Turkiye", ["1st Lig", "1. Lig"], None, None, 165)
-_L("GRE1", "Super League", "Yunanistan", "Greece", ["Super League"], "G1", "gre.1", None)
+_L("GRE1", "Super League", "Yunanistan", "Greece", ["Super League"], "G1", "gre.1", 135)   # FB-16: FotMob 135 = Super League 1 (GRE)
 _L("GRE2", "Super League 2", "Yunanistan", "Greece", ["Super League 2"])
 _L("AUT1", "Bundesliga", "Avusturya", "Austria", ["Bundesliga"], None, "aut.1", 38)
 _L("AUT2", "2. Liga", "Avusturya", "Austria", ["2. Liga"], None, None, 119)

@@ -753,10 +753,14 @@ G10_TIER = {"ENG1": 1, "GER1": 1, "FRA1": 1, "BEL1": 1, "NED1": 1, "ESP1": 1, "I
 # 1. kademe gibi yarışır) + Avustralya A-League (hafta sonu sabah maçları); alt ligler 2. kademe (10'a tamamlamak için)
 G10_TIER.update({"POL1": 1, "SUI1": 1, "NOR1": 1, "SCO1": 1, "AUS1": 1, "ENG2": 1, "ENG3": 1, "ENG4": 1, "ENG5": 1,
                  "POL2": 2, "SUI2": 2, "NOR2": 2, "SCO2": 2, "SCO3": 2, "SCO4": 2})
+# FB-16 (23.12.2026, Mehmet): kış arasında da maç oynanan ligler günlük listeye eklendi: Türkiye Süper Lig, Portekiz Primeira Liga,
+# Yunanistan Super League (football-data.co.uk T1/P1/G1: 5 sezon + güncel sezon İY skorları tam). Yalnızca lig kapsamı; seçim/sıralama aynı.
+G10_TIER.update({"TUR1": 1, "POR1": 1, "GRE1": 1})
 G10_ULKE = {"İngiltere", "Almanya", "Fransa", "Belçika", "Hollanda", "İspanya", "İtalya", "Ukrayna", "Brezilya", "Arjantin",
             "Polonya", "İsviçre", "Norveç", "İskoçya", "Avustralya"}
-G10_LIG_METNI = ("İngiltere (tüm ligler), Almanya, Fransa, Belçika, Hollanda, İspanya, İtalya, Ukrayna, Brezilya, Arjantin, Polonya, İsviçre, Norveç, İskoçya"
-                 " ve hafta sonu Avustralya A-League")
+G10_ULKE |= {"Türkiye", "Portekiz", "Yunanistan"}   # FB-16
+G10_LIG_METNI = ("İngiltere (tüm ligler), Almanya, Fransa, Belçika, Hollanda, İspanya, İtalya, Ukrayna, Brezilya, Arjantin, Polonya, İsviçre, Norveç, İskoçya,"
+                 " Avustralya A-League, Türkiye, Portekiz ve Yunanistan")   # FB-16: A-League zaten her gün kapsamda; kış arası ligleri eklendi
 # FB-7 (17.12.2026, Mehmet): günlük liste o günün 24:00 TSİ'ye kadar olan başlamamış maçlarına bakar (ertesi güne taşmaz);
 # Pzt–Per en çok 20, Cuma/Cumartesi/Pazar en çok 30 maç.
 G10_SAAT = "00:00"      # pencere başı: o gün 00:00 TSİ (başlamış maçlar durum filtresiyle dışarıda kalır)
@@ -1054,7 +1058,7 @@ def cmd_gunluk10():
             _g.add(k_); _tm.append(m)
     tum = _tm
     cand = [m for m in tum if pencerede(m)]
-    F.log(f"[Günlük10] 10 ülkenin 1./2. liglerinde {len(tum)} başlamamış maç ({iso}–{iso2}), pencerede ({iso} {G10_BITIS} TSİ'ye kadar) {len(cand)} maç" + (f"; alınamayan gün: {err}" if err else ""))
+    F.log(f"[Günlük10] {len(G10_ULKE)} ülkenin günlük liste liglerinde {len(tum)} başlamamış maç ({iso}–{iso2}), pencerede ({iso} {G10_BITIS} TSİ'ye kadar) {len(cand)} maç" + (f"; alınamayan gün: {err}" if err else ""))
     if not cand:
         F.log("[Günlük10] uygun maç yok; rapor üretilmedi, mesaj gönderilmedi.")
         return 0

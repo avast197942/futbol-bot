@@ -167,3 +167,5 @@ Tekrar koruması: gönderilen konu, günün state dosyasında `karne_telegram.od
 ```
 python3 tests/test_canli_karne_ve_hata.py
 ```
+
+**Günlük liste lig kapsamı (FB-16, 23.12.2026):** İngiltere (tüm ligler), Almanya, Fransa, Belçika, Hollanda, İspanya, İtalya, Ukrayna, Brezilya, Arjantin, Polonya, İsviçre, Norveç, İskoçya, Avustralya A-League, Türkiye Süper Lig, Portekiz Primeira Liga ve Yunanistan Super League. Ayrıntı: `KAPSAM.md`.

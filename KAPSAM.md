@@ -114,3 +114,8 @@ Ukrayna Persha Liha: sezon arası (son maç 4 Mayıs 2026), bu hafta sonu maç y
 | Andorra 1. Division (AND1) | 0 | var | KISMİ | ls | Livescore | 5 |
 | UEFA Şampiyonlar Ligi (UCL) | 5 | var | TAM | espn | ESPN | 0 |
 
+
+## Günlük liste (gunluk10) lig kapsamı
+- Önceki kapsam: İngiltere (tüm ligler), Almanya, Fransa, Belçika, Hollanda, İspanya, İtalya, Ukrayna, Brezilya, Arjantin, Polonya, İsviçre, Norveç, İskoçya (SCO1–SCO4) ve Avustralya A-League (her gün).
+- FB-16 (23.12.2026, Mehmet): kış arasında da maç oynanan **Türkiye Süper Lig (TUR1)**, **Portekiz Primeira Liga (POR1)** ve **Yunanistan Super League (GRE1)** günlük listeye 1. kademe olarak eklendi. Üçü de `football-data.co.uk` (T1/P1/G1) üzerinden 5 önceki sezon + güncel sezonda İY skorlu (TAM); fikstür Livescore'dan, Livescore erişilemezse ESPN'den (`tur.1`, `por.1`, `gre.1`). FotMob kimlikleri: TUR1 71, POR1 61, GRE1 135 (GRE1'e FotMob kimliği bu değişiklikte eklendi; xG bilgi satırı ve İY korner karnesi için). Alt ligler (TUR2, POR2, GRE2) 5 sezon İY verisi olmadığı için eklenmedi. Tahmin matematiği, sıralama ve eşikler değişmedi.
+- Not: Süper Lig 2026/27 kış arası 21.12.2026'dan sonra başladı; FotMob/ESPN'e göre dönüş 15–16.01.2027. Yunanistan'da da yılbaşı arası var (bugünkü Olympiacos–AEK sonrası sıradaki maçlar 09.01.2027).
